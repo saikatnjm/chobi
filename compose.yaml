@@ -7,7 +7,10 @@ services:
     ports:
       - "8090:8090"
     volumes:
-      - chobi-data:/data   # server list, movie index, posters, subtitles, watch history
+      - chobi-data:/data   # server list, movie index, posters, subtitles, watch history, read-ahead cache
+    environment:
+      CHOBI_READAHEAD_MB: "300"     # Smooth playback: how far ahead of you Chobi downloads
+      CHOBI_STREAM_CACHE_GB: "4"    # disk space the read-ahead cache may use (oldest movies go first)
     restart: unless-stopped
 
 volumes:

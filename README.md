@@ -61,7 +61,7 @@ So the setup is: **code on GitHub, Chobi running on a device at home, and every 
 - The app shell is about 45 KB gzipped (one HTML page, one JS file, one CSS file). It uses no frameworks and no web fonts.
 - Posters become ~20 KB thumbnails and load only when they scroll into view. Turn them off with the **Posters** button.
 - The movie index (~33,000 files) is about 675 KB gzipped. Repeat visits only revalidate it (~300 bytes).
-- Video streams straight from the original server; nothing goes through this app.
+- **Smooth playback** (on by default): Chobi downloads up to 300 MB ahead of where you are watching, so the video keeps going when a server slows down, and seeking stays about one second. It uses at most 4 GB of disk (oldest movies are removed first), and you can turn it off in the player menu. Downloads and VLC links always come straight from the original server.
 
 ## For developers and AI agents
 

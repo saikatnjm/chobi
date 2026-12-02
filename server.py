@@ -41,6 +41,7 @@ from pathlib import Path
 
 import genres
 import movies
+import stream
 import subs
 
 ROOT = Path(__file__).resolve().parent
@@ -801,6 +802,52 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_bytes(200, gz, ctype, {**hdr, "Content-Encoding": "gzip"})
         return self.send_bytes(200, raw, ctype, hdr)
 
+    def serve_stream(self, route, q1):
+        """Smooth playback: the video from the read-ahead cache (stream.py), with Range support."""
+        h = host_info(q1.get("host", ""))
+        href = norm_path(q1.get("href", ""))
+        if ext_of(href) not in VIDEO_EXT or ".." in urllib.parse.unquote(href).split("/"):
+            raise ValueError("Not a video file")
+        url = h["base"] + href
+        if route == "stream/info":
+            s = stream.find(url)
+            return self.send_json(200, s.info() if s else {"size": None})
+        try:
+            s = stream.get(url)
+        except (OSError, urllib.error.URLError) as e:
+            raise UpstreamError(f"Smooth playback is not available for this copy ({e})") from e
+        start, end = 0, s.size - 1
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), s.size - 1) if m.group(2) else s.size - 1
+            else:  # "bytes=-N": the last N bytes
+                start = max(0, s.size - int(m.group(2)))
+            if start >= s.size or start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{s.size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        partial = bool(m)
+        self.send_response(206 if partial else 200)
+        self.send_header("Content-Type", s.ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{s.size}")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:
+            for chunk in s.read(start, end):
+                self.wfile.write(chunk)
+        except (OSError, TimeoutError):
+            # Player closed the request (seek/stop) or the server stopped sending: end this response.
+            self.close_connection = True
+
     def do_HEAD(self):
         return self.do_GET()
 
@@ -874,6 +921,8 @@ class Handler(SimpleHTTPRequestHandler):
                 if res is None:
                     return self.send_json(202, {"building": GENRES.building, "error": GENRES.error})
                 return self.send_json(200, res, cache="no-cache")
+            if route in ("stream", "stream/info"):
+                return self.serve_stream(route, q1)
             if route == "subs/search":
                 # Online subtitles (English + Bangla). host+file let us hash the video for perfect-sync matches.
                 url, size = None, None
@@ -1000,11 +1049,17 @@ def main():
     srv = ThreadingHTTPServer((args.bind, args.port), Handler)
     threading.Thread(target=lambda: (load_registry(), MOVIES.ensure_fresh(), GENRES.ensure_fresh()), daemon=True).start()
 
+    stream.reset()  # read-ahead cache maps live in memory, so old partial files are useless
+
     def autosave():
+        n = 0
         while True:
             time.sleep(30)
+            n += 1
             if _poster_dirty[0]:
                 save_poster_map()
+            if n % 2 == 0:
+                stream.housekeeping()
     threading.Thread(target=autosave, daemon=True).start()
     print(f"Chobi running at http://127.0.0.1:{args.port}/", flush=True)
     if args.bind == "0.0.0.0" and not os.environ.get("CHOBI_IN_DOCKER"):

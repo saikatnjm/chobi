@@ -151,7 +151,10 @@
       if (k === 0 && st.subOn) t.default = true;
       v.appendChild(t);
     });
-    v.src = c.url;
+    // Smooth playback: read through Chobi's read-ahead cache (falls back to the server if that fails).
+    st.streaming = store.get('readAhead', true) && !c.noStream;
+    v.src = st.streaming ? `/api/stream?${new URLSearchParams({ host: c.host, href: c.file })}` : c.url;
+    watchCache();
     v.load();
     v.play().catch(() => { /* autoplay may be blocked; user can press play */ });
     syncCc();
@@ -171,8 +174,9 @@
       // Audio played but the browser can't decode the picture (often HEVC/x265).
       return next("the browser can't decode this video format");
     }
-    const h = D.history.find((x) => x.url === v.currentSrc);
-    const saved = h ? (D.isDone(h) ? 0 : h.pos) : store.get('pos:' + v.currentSrc, 0);
+    const src = st.cands[st.i].url; // the server's URL identifies the file, whichever way it is read
+    const h = D.history.find((x) => x.url === src);
+    const saved = h ? (D.isDone(h) ? 0 : h.pos) : store.get('pos:' + src, 0);
     if (!st.resumed && saved > 60 && v.duration && !D.isDone({ pos: saved, dur: v.duration })) {
       v.currentTime = saved;
       st.resumed = true;
@@ -192,7 +196,7 @@
     if (!st || st.i < 0 || !v.currentSrc || !isFinite(v.duration) || v.currentTime < 20) return;
     const c = st.cands[st.i];
     const ep = D.episodeInfo(c.file || '');
-    store.set('pos:' + v.currentSrc, Math.floor(v.currentTime));
+    store.set('pos:' + c.url, Math.floor(v.currentTime));
     const pos = Math.floor(v.currentTime), dur = Math.floor(v.duration);
     D.saveHistory({
       id: c.url, url: c.url, host: c.host, file: c.file, key: st.key || '',
@@ -236,6 +240,12 @@
 
   function onError() {
     if (!st || !v.getAttribute('src')) return;
+    const c = st.cands[st.i];
+    if (st.streaming && !c.noStream) {
+      // The read-ahead cache couldn't serve this copy: play it straight from the server instead.
+      c.noStream = true;
+      return reload(st.i, 'Playing directly from the server');
+    }
     const code = v.error ? v.error.code : 0;
     const why = code === 4 || code === 3 ? "the browser can't play this file's format" : code === 2 ? 'the connection failed' : 'it could not be played';
     next(why);
@@ -303,6 +313,7 @@
     if (!v) return;
     if (!v.ended) saveProgress();
     if (st) clearInterval(st.nextTm);
+    clearInterval(cacheTm);
     stopBuffer();
     clearTimeout(stallTm); clearTimeout(audioTm); clearInterval(saveTm); clearTimeout(hideTm);
     st = null;
@@ -380,7 +391,7 @@
     }
     const el = $('.pl-bufinfo', root);
     el.hidden = waited < 600;
-    el.innerHTML = `<div>Buffering · building a cushion${st.stalls > 1 ? ` (pause ${st.stalls})` : ''}</div>${speedHtml(true)}`;
+    el.innerHTML = `<div>Buffering · building a cushion${st.stalls > 1 ? ` (pause ${st.stalls})` : ''}</div>${speedHtml(true)}${st.streaming && st.cache ? `<div class="pl-bufrate">Downloaded ahead: ${esc(D.fmtSize(st.cache.ahead))}</div>` : ''}`;
   }
   function seekBy(s) { if (!isFinite(v.duration)) return; v.currentTime = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + s)); flashText((s > 0 ? '+' : '−') + Math.abs(s) + ' s'); showUi(); }
   function fullscreen() {
@@ -444,7 +455,37 @@
     $('.pl-knob', root).style.left = pct + '%';
     $('.pl-seek', root).setAttribute('aria-valuenow', Math.floor(v.currentTime));
   }
+  /* Reload a copy and continue at the same moment (copy switch, smooth playback on/off, fallback). */
+  function reload(i, note) {
+    const pos = v.currentTime;
+    tryIndex(i);
+    if (pos > 5) v.addEventListener('loadedmetadata', () => { v.currentTime = pos; }, { once: true });
+    if (note) D.toast(note, 2500);
+  }
+
+  /* While smooth playback is on, the grey bar shows what Chobi has downloaded ahead. */
+  let cacheTm;
+  function watchCache() {
+    clearInterval(cacheTm);
+    if (!st || !st.streaming) return;
+    const c = st.cands[st.i];
+    const q = new URLSearchParams({ host: c.host, href: c.file });
+    cacheTm = setInterval(async () => {
+      if (!st || !st.streaming || root.hidden) return clearInterval(cacheTm);
+      try {
+        const info = await D.api('stream/info', q);
+        if (!st || !info.size || !v.duration) return;
+        st.cache = info;
+        const at = (v.currentTime / v.duration) * info.size;
+        const run = info.ranges.find(([a, b]) => a <= at + CHUNK_SLACK && b > at);
+        $('.pl-buf', root).style.width = ((run ? run[1] : at) / info.size) * 100 + '%';
+      } catch (e) { /* ignore */ }
+    }, 3000);
+  }
+  const CHUNK_SLACK = 512 * 1024;
+
   function syncBuf() {
+    if (st && st.streaming && st.cache) return; // the read-ahead cache draws this bar
     const d = v.duration;
     if (!d || !v.buffered.length) return;
     let end = 0;
@@ -672,6 +713,9 @@
       <div class="pm-sec"><div class="pm-h">Copies (server &amp; quality)</div>
         ${st.cands.map((c, i) => `<button type="button" class="pm-item${i === st.i ? ' on' : ''}" data-copyi="${i}">${esc(srcLabel(c))}${c.skip && i !== st.i ? ` <span class="pm-bad">· ${esc(c.skip)}</span>` : ''}</button>`).join('')}
       </div>
+      <div class="pm-sec"><div class="pm-h">Smooth playback</div><div class="pm-chips">${[['1', 'On'], ['0', 'Off']].map(([k, l]) =>
+        `<button type="button" class="pm-chip${(store.get('readAhead', true) ? '1' : '0') === k ? ' on' : ''}" data-smooth="${k}">${l}</button>`).join('')}</div>
+        <div class="pm-empty">${st.streaming ? `Chobi downloads ahead of you so the video keeps going when the server slows down.${st.cache ? ` ${esc(D.fmtSize(st.cache.ahead))} ready ahead${st.cache.rate ? ` · ${(st.cache.rate / 1e6).toFixed(0)} Mbps` : ''}.` : ''}` : 'Reading straight from the server.'}</div></div>
       <div class="pm-sec"><div class="pm-h">Prefer for next time</div><div class="pm-chips">${['720p', '1080p'].map((q) => `<button type="button" class="pm-chip${pref === q ? ' on' : ''}" data-qpref="${q}">${q}</button>`).join('')}</div></div>
       <div class="pm-sec pm-ext">
         <a class="pm-item" href="${esc(D.m3uUrl(st.cands[st.i].host, st.cands[st.i].file, st.title))}">${icon('vlc')} Open in VLC</a>
@@ -682,7 +726,7 @@
   function onClick(e) {
     const rep = e.target.closest('a[data-replace]');
     if (rep) { e.preventDefault(); location.replace(rep.getAttribute('href')); return; }
-    const t = e.target.closest('[data-a],[data-speed],[data-sub],[data-copyi],[data-qpref],[data-copy],[data-audio],[data-sr],[data-subtab],[data-shift],[data-autosub]');
+    const t = e.target.closest('[data-a],[data-speed],[data-sub],[data-copyi],[data-qpref],[data-copy],[data-audio],[data-sr],[data-subtab],[data-shift],[data-autosub],[data-smooth]');
     const menu = $('.pl-menu', root);
     if (!t) { if (!menu.hidden && !e.target.closest('.pl-menu')) menu.hidden = true; return; }
     if (t.dataset.sr != null) return applySub(+t.dataset.sr);
@@ -713,12 +757,16 @@
     else if (t.dataset.audio != null) { Array.from(v.audioTracks).forEach((a, i) => (a.enabled = i === +t.dataset.audio)); menu.innerHTML = menuHtml(); }
     else if (t.dataset.copyi != null) {
       const i = +t.dataset.copyi;
-      const pos = v.currentTime;
       st.cands[i].skip = null;
       menu.hidden = true;
-      tryIndex(i);
-      if (pos > 5) v.addEventListener('loadedmetadata', () => { v.currentTime = pos; }, { once: true });
+      reload(i);
     } else if (t.dataset.qpref) { store.set('qpref', t.dataset.qpref); menu.innerHTML = menuHtml(); }
+    else if (t.dataset.smooth != null) {
+      store.set('readAhead', t.dataset.smooth === '1');
+      st.cands[st.i].noStream = false;
+      menu.hidden = true;
+      reload(st.i, t.dataset.smooth === '1' ? 'Smooth playback on: downloading ahead' : 'Smooth playback off: reading straight from the server');
+    }
     else if (t.dataset.copy) D.copy(t.dataset.copy);
   }
 

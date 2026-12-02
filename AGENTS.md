@@ -15,7 +15,7 @@ Chobi (ছবি, "picture/movie" in Bangla) is a small local web app for the fr
 ## Hard rules
 
 1. **No dependencies.** Python 3.8+ standard library only, plus vanilla JS/CSS with no npm, no build tools and no frameworks. Pillow and ffmpeg are optional (used for poster thumbnails if present) and must stay optional.
-2. **Never proxy video.** Video and download links point straight at the original server URL. The local server only forwards small JSON listings, poster thumbnails and subtitles.
+2. **Video only goes through Chobi via the read-ahead cache.** With Smooth playback on (default), the player reads `/api/stream` (`stream.py`) so Chobi can download ahead; with it off, or if the cache fails, the player uses the original server URL. Download, copy-link and VLC links always use the original URL. Never send video across the internet (tunnels, CDNs): the cache is for this PC and its home network.
 3. **Stay light.** The app shell is currently ~45 KB gzipped in 3 requests (HTML, `app.js`, `app.min.css`). Check sizes after changes (see Verify). No web fonts, no CDNs, no images in the UI (icons are an inline SVG sprite).
 4. **Be gentle with the servers.** Cache listings (`list_cache`), crawl with a small worker pool (`movies.WORKERS = 4`), and rebuild the index at most once a day.
 5. **Local only.** The server binds to 127.0.0.1 by default. Mutating endpoints (POST/DELETE) require `Content-Type: application/json` and a same-origin `Origin`, so other websites can't drive them. Keep that.
@@ -28,6 +28,7 @@ Chobi (ছবি, "picture/movie" in Bangla) is a small local web app for the fr
 server.py        HTTP server + API, server registry (sources.json), adapters, posters, playback resolve
 movies.py        Movie index crawler + title/year/quality/language parser (cache/movies.json)
 genres.py        Genre lookup from Wikidata, matched to the index (cache/genres.json)
+stream.py        Read-ahead cache for Smooth playback: sparse files in cache/stream/, Range serving, budget
 subs.py          Online subtitles (English + Bangla) from OpenSubtitles.org: search, hash match, download, ad cleanup
 sources.json     Servers to use (edited by the Servers page or by hand)
 static/
@@ -41,7 +42,7 @@ static/
     browse.js    Browse any folder on any server (TV series, games, software)
     servers.js   Add/remove servers, rebuild index
     main.js      Hash router, theme, global shortcuts (loaded last)
-cache/           Generated: movies.json, genres.json, history.json, thumbs/, subs/ (safe to delete)
+cache/           Generated: movies.json, genres.json, history.json, thumbs/, subs/, stream/ (safe to delete)
 Dockerfile       python:3.13-alpine + Pillow; runs as uid 1000, data in the /data volume (CHOBI_DATA)
 compose.yaml     `docker compose up -d` → port 8090, named volume chobi-data, restart unless-stopped
 tests/           python3 -m unittest discover -s tests
@@ -63,6 +64,8 @@ tests/           python3 -m unittest discover -s tests
 **Grouping & search (client, `movies.js`):** rows group by `norm(title)|year` (the same movie in 720p and 1080p, or on two servers, becomes one card with several *copies*). Search tokens ignore case, accents, dots and underscores, also match year and quality tokens, and fall back to edit-distance-1 fuzzy matching when nothing matches. `D.norm()` (JS) and `genres.norm()` (Python) **must stay identical**.
 
 **Playback:** `#/watch?t=<title>&v=<host>|<href>&v=…&k=<groupKey>`. The player calls `/api/resolve`, which lists each copy's folder, picks the largest video file and checks copies in order until one answers, reading 256 KB of the first working one to measure the server's real speed (`bps`). On a decode/network error or a 20 s stall the player tries the next copy (wrapping around). Browsers can't play HEVC/x265 or AC3/DTS audio, so the player detects that and offers VLC (`/api/play.m3u`). Copy order (`movies.playOrder`): online hosts first, then x264 before HEVC when the browser lacks HEVC, then the preferred quality (default 720p).
+
+**Smooth playback / read-ahead cache (`stream.py`, `/api/stream`):** browsers keep only ~10-30 s of video in hand, so the player reads through Chobi instead. One connection per movie downloads ahead of the reader into a sparse file (`cache/stream/<sha1>.part`, disk use = bytes downloaded), up to `CHOBI_READAHEAD_MB` (300) past the read position; ranges on disk are tracked in memory, so the folder is emptied at start-up. Range requests are served from disk; a reader waits up to 30 s for missing bytes. Only the newest open request steers the downloader (Chrome keeps the old request open after a seek; letting both steer made seeks take ~10 s, now ~1 s). Total size stays under `CHOBI_STREAM_CACHE_GB` (4): least recently used movies without readers are deleted (`housekeeping()` every minute). The player falls back to the direct URL once if the stream errors (`c.noStream`), resume keys use the original URL (`c.url`), and the grey seek-bar segment shows the cached run from `/api/stream/info`. Menu: Smooth playback On/Off (`readAhead`).
 
 **Smart buffering (`player.js`):** Chrome only reports ~3 s of `buffered` video for these MKV files and resumes a stalled video the moment a few frames arrive, so a slow server makes it stutter. Starting is immediate (`preload="auto"`). After a real stall (not a seek) the player pauses until `readyState` is 4 *and* a cushion of 2 s × stall count (max 12 s) has passed, then resumes. It shows the measured server speed next to the file's bitrate (size × 8 / duration) and offers a smaller copy when the server can't keep up; the same hint appears at start when the speed probe is already too slow. Don't base logic on `video.buffered` seconds (useless here), and don't pre-buffer while paused (Chrome barely fetches while paused).
 
@@ -102,6 +105,7 @@ Results whose name matches the video's release name are marked "Made for this fi
 | `/api/subs/search?title&year&season&episode&host&file` | Online subtitles, English + Bangla, 3 sources merged |
 | `/api/subs/get?link&enc` | Download one online subtitle as WebVTT |
 | `/api/play.m3u?host&href&title` | Playlist file for VLC |
+| `/api/stream?host&href` · `/api/stream/info?host&href` | Video through the read-ahead cache (Range) · what is cached |
 | `/api/history` · POST · DELETE `?id=` | Continue watching + Watched (`done`) |
 | `/api/sources` · POST · DELETE `?id=` · `/api/detect?url=` | Manage servers |
 
