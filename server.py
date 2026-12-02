@@ -430,26 +430,34 @@ def read_history():
         return []
 
 
+def _write_history(hist):
+    # In progress: the 60 most recent. Watched ("done"): kept much longer, it's the Watched list.
+    live = [h for h in hist if not h.get("done")][:60]
+    done = [h for h in hist if h.get("done")][:2000]
+    keep = {id(h) for h in live + done}
+    hist = [h for h in hist if id(h) in keep]
+    HISTORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = HISTORY_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(hist, ensure_ascii=False))
+    tmp.replace(HISTORY_FILE)
+
+
 def save_history_item(item):
-    keep = ("id", "title", "show", "ep", "url", "host", "file", "poster", "pos", "dur", "next", "key")
+    keep = ("id", "title", "show", "ep", "url", "host", "file", "poster", "pos", "dur", "next", "key", "done")
     item = {k: item[k] for k in keep if k in item}
     if not isinstance(item.get("id"), str) or not item["id"]:
         raise ValueError("Missing id")
+    item["done"] = bool(item.get("done"))
     item["at"] = int(time.time() * 1000)
     with HISTORY_LOCK:
         hist = [h for h in read_history() if h.get("id") != item["id"]]
         hist.insert(0, item)
-        HISTORY_FILE.parent.mkdir(exist_ok=True)
-        tmp = HISTORY_FILE.with_suffix(".tmp")
-        tmp.write_text(json.dumps(hist[:40], ensure_ascii=False))
-        tmp.replace(HISTORY_FILE)
+        _write_history(hist)
 
 
 def delete_history_item(hid):
     with HISTORY_LOCK:
-        hist = [h for h in read_history() if h.get("id") != hid]
-        HISTORY_FILE.parent.mkdir(exist_ok=True)
-        HISTORY_FILE.write_text(json.dumps(hist, ensure_ascii=False))
+        _write_history([h for h in read_history() if h.get("id") != hid])
 
 
 # ------------------------------------------------------------- posters & playback
@@ -547,15 +555,24 @@ def get_poster(hid, href):
     return POSTER_DIR / name
 
 
-def check_url(url, timeout=5):
+SPEED_PROBE = 256 * 1024  # bytes read to measure how fast this server is right now
+
+
+def check_url(url, timeout=6):
+    """Is the file reachable, and how fast does it come? Returns (ok, ms, error, bits_per_second)."""
     t0 = time.time()
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Range": f"bytes=0-{SPEED_PROBE - 1}"})
     try:
-        http(url, timeout=timeout, headers={"Range": "bytes=0-0"}, limit=2)
-        return True, round((time.time() - t0) * 1000), ""
-    except UpstreamError as e:
-        if "too large" in str(e):  # server ignored Range but answered
-            return True, round((time.time() - t0) * 1000), ""
-        return False, None, str(e)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            first = time.time()
+            got = len(r.read(SPEED_PROBE))
+        took = max(time.time() - first, 0.001)
+        bps = int(got * 8 / took) if got >= 32 * 1024 else None
+        return True, round((first - t0) * 1000), "", bps
+    except urllib.error.HTTPError as e:
+        return False, None, f"{urllib.parse.urlsplit(url).netloc} answered {e.code}", None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        return False, None, f"{urllib.parse.urlsplit(url).netloc} did not answer ({e.__class__.__name__})", None
 
 
 def resolve(cands):
@@ -582,8 +599,8 @@ def resolve(cands):
             entry["url"] = h["base"] + entry["file"]
             entry["source"] = h["source"]
             if not found:
-                ok, ms, err = check_url(entry["url"])
-                entry["ok"], entry["ms"] = ok, ms
+                ok, ms, err, bps = check_url(entry["url"])
+                entry["ok"], entry["ms"], entry["bps"] = ok, ms, bps
                 if err:
                     entry["error"] = err
                 found = ok
@@ -633,14 +650,15 @@ def detect_server(url):
         _, headers, body = http(base + path, timeout=10, limit=8 * 1024 * 1024)
         page = body.decode("utf-8", "replace")
         items = parse_autoindex(page, base + path)
-        if items:
+        # Folders mean a real listing. A page with only file links (css/js) or none is probably a
+        # portal page linking to other listings (like DhakaFlix's front page).
+        links = [html.unescape(l) for l in re.findall(r'href="(https?://[^"]+/)"', page)]
+        if any(it["href"].endswith("/") for it in items) or (items and not links):
             kind = "autoindex"
+        elif links:
+            return {"kind": "portal", "base": base, "href": path, "links": sorted(set(links))[:200],
+                    "folders": []}
         else:
-            # A portal page linking to other listings (like DhakaFlix's front page)?
-            links = [html.unescape(l) for l in re.findall(r'href="(https?://[^"]+/)"', page)]
-            if links:
-                return {"kind": "portal", "base": base, "href": path, "links": sorted(set(links))[:200],
-                        "folders": []}
             raise ValueError("No folder listing found at that address. Paste the address of a page that "
                              "shows a list of folders.")
     folders = []
@@ -873,9 +891,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json(200, res)
             if route == "subs/get":
                 try:
-                    text = subs.download(q1.get("link", ""), q1.get("enc", ""))
-                except OSError as e:
-                    raise UpstreamError(f"Could not download the subtitle ({e.__class__.__name__})") from e
+                    ep = q1.get("episode", "")
+                    text = subs.download(q1.get("link", ""), q1.get("enc", ""), int(ep) if ep.isdigit() else None)
+                except (OSError, ValueError, KeyError, __import__("zipfile").BadZipFile) as e:
+                    raise UpstreamError(f"Could not download that subtitle ({e})") from e
                 return self.send_bytes(200, srt_to_vtt(text).encode(), "text/vtt; charset=utf-8",
                                        {"Cache-Control": "max-age=86400"})
             if route == "history":

@@ -11,7 +11,7 @@
 
   /* ---- Continue watching (also shown on the Movies page) ---- */
   function cardFor(h) {
-    const done = h.dur && h.pos >= h.dur - 90;
+    const done = D.isDone(h);
     const target = done && h.next ? { host: h.next.host, href: h.next.file } : { host: h.host, href: h.file };
     const title = h.show || h.title;
     const sub = done
@@ -33,16 +33,62 @@
       <button type="button" class="cdel" data-hdel="${esc(h.id)}" title="Remove from Continue watching" aria-label="Remove">${icon('x')}</button>
     </div>`;
   }
+  // In progress, plus finished episodes whose next episode is waiting.
+  // One card per show: the newest episode wins (an "Up next" card disappears once you start that episode).
+  const continuing = () => {
+    const shows = new Set();
+    return D.history.filter((h) => {
+      if (!h.url || (D.isDone(h) && !h.next)) return false;
+      if (!h.show) return true;
+      if (shows.has(h.show)) return false;
+      shows.add(h.show);
+      return true;
+    });
+  };
   F.continueRowHtml = () => {
-    if (!D.history.length) return '';
+    const list = continuing();
+    if (!list.length) return '';
     return `<section class="rowsec">
       <div class="wrap rowhead"><h2>Continue watching</h2></div>
       <div class="railwrap">
         <button type="button" class="rail-arrow l" data-rail="-1" aria-label="Scroll left">${icon('back')}</button>
-        <div class="rail">${D.history.slice(0, 20).map(cardFor).join('')}</div>
+        <div class="rail">${list.slice(0, 20).map(cardFor).join('')}</div>
         <button type="button" class="rail-arrow r" data-rail="1" aria-label="Scroll right">${icon('chev')}</button>
       </div></section>`;
   };
+
+  /* ---- Watched: everything you finished, newest first ---- */
+  const dfmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+  function watchedCard(h) {
+    const title = h.show || h.title;
+    const g = h.key && D.movies.byKey.get(h.key);
+    const href = g ? '#/movie/' + encodeURIComponent(h.key) : D.watchHash(title, [{ host: h.host, href: h.file }]);
+    const img = h.poster ? `<img decoding="async" alt="" src="/api/poster?${new URLSearchParams({ host: h.poster.host, href: h.poster.href, v: 2 })}">` : '';
+    return `<div class="pcard ccard">
+      <a href="${esc(href)}" class="ccard-link" title="${esc(title)}">
+        <div class="poster" style="--h:${(title.length * 37) % 360}">
+          <div class="ptype"><span class="pt-title">${esc(title)}</span>${h.ep ? `<span class="pt-year">${esc(h.ep)}</span>` : ''}</div>
+          ${img}${h.ep ? `<span class="pq">${esc(h.ep)}</span>` : ''}
+          <span class="pwatched">${icon('check')}</span>
+        </div>
+        <div class="pmeta"><div class="pt">${esc(title)}</div><div class="ps">${h.ep ? esc(h.ep) + ' · ' : ''}Watched ${esc(dfmt.format(h.at || Date.now()))}</div></div>
+      </a>
+      <button type="button" class="cdel" data-hdel="${esc(h.id)}" title="Remove from Watched" aria-label="Remove">${icon('x')}</button>
+    </div>`;
+  }
+  function watchedHtml() {
+    const list = D.history.filter(D.isDone);
+    if (!list.length) return '';
+    const all = F.allWatched;
+    return `<section class="rowsec">
+      <div class="wrap rowhead"><h2>Watched <span>${list.length}</span></h2>${list.length > 12 ? `<button type="button" class="linkish" data-watched-all>${all ? 'Show less' : 'See all'}</button>` : ''}</div>
+      ${all ? `<div class="wrap"><div class="posters">${list.map(watchedCard).join('')}</div></div>`
+        : `<div class="railwrap">
+        <button type="button" class="rail-arrow l" data-rail="-1" aria-label="Scroll left">${icon('back')}</button>
+        <div class="rail">${list.slice(0, 24).map(watchedCard).join('')}</div>
+        <button type="button" class="rail-arrow r" data-rail="1" aria-label="Scroll right">${icon('chev')}</button>
+      </div>`}</section>`;
+  }
 
   /* ---- Suggestions ---- */
   function seededRand(seed) { let x = seed % 2147483647; if (x <= 0) x += 2147483646; return () => (x = (x * 16807) % 2147483647) / 2147483647; }
@@ -50,7 +96,7 @@
     const M = D.movies;
     if (!D.genres || !M.groups.length) return null;
     const w = weights();
-    const watched = new Set(D.history.map((h) => h.key).filter(Boolean));
+    const watched = new Set(D.history.map((h) => h.key).filter(Boolean)); // started or finished: don't suggest again
     const nowY = new Date().getFullYear();
     const day = Math.floor(Date.now() / 864e5);
     const rnd = seededRand(day * 7919);
@@ -90,7 +136,7 @@
     const w = weights();
     const sug = suggestions();
     let html = `<div class="foryou">
-      <div class="wrap hero"><h1>For you</h1><p class="hero-sub">Pick up where you left off, and movies chosen from the genres you like.</p>
+      <div class="wrap hero"><h1>For you</h1><p class="hero-sub">Pick up where you left off, see what you've watched, and movies chosen from the genres you like.</p>
         <div class="gchips" role="group" aria-label="Genres you like">${Object.keys(DEFAULT_W).map((g) =>
           `<button type="button" class="pill pill-btn${w[g] ? ' on' : ''}" data-gw="${esc(g)}" title="Click to change">${esc(g)} <span class="n">${LEVEL[w[g] || 0]}</span></button>`).join('')}</div>
       </div>
@@ -101,6 +147,7 @@
       html += rail('Picked for you', sug.picked);
       for (const r of sug.rows) html += rail(r.genre, r.list, r.genre);
     }
+    html += watchedHtml();
     html += '</div></div>';
     F.app.innerHTML = html;
     F.app.querySelectorAll('img[data-src]').forEach((i) => D.movies.watchImg(i));
@@ -123,8 +170,9 @@
     const del = e.target.closest('[data-hdel]');
     if (del) { e.preventDefault(); D.deleteHistory(del.dataset.hdel); return; }
     if (!F.app) return;
-    const t = e.target.closest('[data-gw],[data-rail],[data-genre-see]');
+    const t = e.target.closest('[data-gw],[data-rail],[data-genre-see],[data-watched-all]');
     if (!t) return;
+    if ('watchedAll' in t.dataset) { F.allWatched = !F.allWatched; return render(); }
     if (t.dataset.rail) {
       const r = t.parentElement.querySelector('.rail');
       r.scrollBy({ left: +t.dataset.rail * r.clientWidth * 0.85, behavior: 'smooth' });

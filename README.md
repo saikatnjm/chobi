@@ -50,15 +50,15 @@ So the setup is: **code on GitHub, Chobi running on a device at home, and every 
 ## What you get
 
 - **Movies:** one search box across every server. It ignores dots, underscores and typos ("dark.knight", "interstelar"). Filter by genre, year, language, category and quality. Rows for latest movies, IMDb Top 250 and more.
-- **For you:** *Continue watching* remembers the show, the episode and the minute you stopped at. Suggestions follow the genres you like (default: mostly thriller and action, sometimes comedy and romance; click a genre chip to change it).
-- **Subtitles:** press **CC** to search OpenSubtitles for English and Bangla subtitles and apply one with a click. Subtitles made for your exact file are listed first, ad lines are removed, and you can nudge the timing ±0.5 s. You can also add your own `.srt`/`.vtt` file.
-- **Player:** seek bar, volume, speed, audio tracks where the browser allows, picture-in-picture, full screen, keyboard shortcuts (space/K, J/L, arrows, F, M, C, 0–9), resume and next episode. Files the browser can't play (HEVC/x265, AC3/DTS audio) open in VLC with one click.
+- **For you:** *Continue watching* remembers the show, the episode and the minute you stopped at. Finished movies and episodes move to a separate *Watched* list (or mark one yourself), and posters show a ✓ or how far you got. Suggestions follow the genres you like (default: mostly thriller and action, sometimes comedy and romance; click a genre chip to change it).
+- **Subtitles:** press **CC** to search OpenSubtitles, SubSource and BanglaSubtitle at once for English and Bangla subtitles, and apply one with a click. Subtitles made for your exact file are listed first, ad lines are removed, and you can nudge the timing ±0.5 s. Turn on *Auto-add* and your language is added by itself whenever a video starts. You can also add your own `.srt`/`.vtt` file.
+- **Player:** seek bar, volume, speed, audio tracks where the browser allows, picture-in-picture, full screen, keyboard shortcuts (space/K, J/L, arrows, F, M, C, 0–9), resume, and the next episode starting by itself after a 10-second countdown. Smart buffering: when the server is slow, the player waits for a proper cushion instead of stuttering, shows the server's speed against what the file needs, and offers a smaller copy. A *Surprise me* button picks a random movie. Files the browser can't play (HEVC/x265, AC3/DTS audio) open in VLC with one click.
 - **Browse:** every folder on every server, including TV series, games and software.
 - **Servers:** add any server by domain or IP (h5ai indexes or ordinary Apache/nginx folder listings). Its movies join the same library, and the same movie on two servers becomes two copies of one card.
 
 ## Light by design
 
-- The app shell is about 40 KB gzipped (one HTML page, one JS file, one CSS file). It uses no frameworks and no web fonts.
+- The app shell is about 45 KB gzipped (one HTML page, one JS file, one CSS file). It uses no frameworks and no web fonts.
 - Posters become ~20 KB thumbnails and load only when they scroll into view. Turn them off with the **Posters** button.
 - The movie index (~33,000 files) is about 675 KB gzipped. Repeat visits only revalidate it (~300 bytes).
 - Video streams straight from the original server; nothing goes through this app.

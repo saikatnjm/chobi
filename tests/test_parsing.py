@@ -86,6 +86,42 @@ class Misc(unittest.TestCase):
         with self.assertRaises(ValueError):
             subs.download("https://evil.example/x.gz")
 
+    def test_episode_match(self):
+        self.assertTrue(subs._episode_match("My.Mister.S01E05.WEBRIP.x264", 1, 5))
+        self.assertFalse(subs._episode_match("My.Mister.S01E15.WEBRIP", 1, 5))
+        self.assertTrue(subs._episode_match("মাই মিস্টার বাংলা সাবটাইটেল [এপিসোড ০৫]", 1, 5))
+        self.assertTrue(subs._episode_match("My Ajusshi E05 NEXT", 1, 5))
+
+    def test_zip_and_error_pages(self):
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("show.E04.srt", "1\n00:00:01,000 --> 00:00:02,000\nfour\n")
+            z.writestr("show.E05.srt", "1\n00:00:01,000 --> 00:00:02,000\nfive\n")
+            z.writestr("readme.txt", "x" * 5000)
+        self.assertIn(b"five", subs._from_zip(buf.getvalue(), episode=5))
+        for bad in ("ss:../etc/passwd", "bs:12x", "http://dl.opensubtitles.org/x.gz"):
+            with self.assertRaises(ValueError):
+                subs.download(bad)
+
+    def test_history_keeps_watched(self):
+        import tempfile
+        old = server.HISTORY_FILE
+        with tempfile.TemporaryDirectory() as d:
+            server.HISTORY_FILE = Path(d) / "cache" / "history.json"
+            try:
+                for i in range(70):
+                    server.save_history_item({"id": f"live{i}", "pos": 10, "dur": 100})
+                server.save_history_item({"id": "seen", "pos": 99, "dur": 100, "done": True})
+                for i in range(70):
+                    server.save_history_item({"id": f"more{i}", "pos": 10, "dur": 100})
+                hist = server.read_history()
+                self.assertEqual(sum(not h["done"] for h in hist), 60)  # in progress: newest 60
+                self.assertTrue(any(h["id"] == "seen" for h in hist))   # watched: kept
+            finally:
+                server.HISTORY_FILE = old
+
     def test_minifiers(self):
         self.assertEqual(server.minify_js("/* c */\n  const a = 1;\n  // note\n  f(a);\n"), "const a = 1;\nf(a);")
         self.assertEqual(server.minify_css("a { color: red; }\n/* x */ b , c { margin: 0 }"), "a{color: red}b,c{margin: 0}")

@@ -16,10 +16,10 @@ Chobi (ছবি, "picture/movie" in Bangla) is a small local web app for the fr
 
 1. **No dependencies.** Python 3.8+ standard library only, plus vanilla JS/CSS with no npm, no build tools and no frameworks. Pillow and ffmpeg are optional (used for poster thumbnails if present) and must stay optional.
 2. **Never proxy video.** Video and download links point straight at the original server URL. The local server only forwards small JSON listings, poster thumbnails and subtitles.
-3. **Stay light.** The app shell is currently ~40 KB gzipped in 3 requests (HTML, `app.js`, `app.min.css`). Check sizes after changes (see Verify). No web fonts, no CDNs, no images in the UI (icons are an inline SVG sprite).
+3. **Stay light.** The app shell is currently ~45 KB gzipped in 3 requests (HTML, `app.js`, `app.min.css`). Check sizes after changes (see Verify). No web fonts, no CDNs, no images in the UI (icons are an inline SVG sprite).
 4. **Be gentle with the servers.** Cache listings (`list_cache`), crawl with a small worker pool (`movies.WORKERS = 4`), and rebuild the index at most once a day.
 5. **Local only.** The server binds to 127.0.0.1 by default. Mutating endpoints (POST/DELETE) require `Content-Type: application/json` and a same-origin `Origin`, so other websites can't drive them. Keep that.
-6. **Privacy.** Watch history stays in `cache/history.json` on this machine. The only internet requests are the anonymous Wikidata genre query (`genres.py`) and, when the user opens the subtitle panel, an OpenSubtitles.org search with the title/year/episode and the file's OpenSubtitles hash (`subs.py`). Don't add analytics or other third-party calls.
+6. **Privacy.** Watch history stays in `cache/history.json` on this machine. The only internet requests are the anonymous Wikidata genre query (`genres.py`) and, when the user opens the subtitle panel, searches on OpenSubtitles.org, SubSource and BanglaSubtitle.com with the title/year/episode (OpenSubtitles also gets the file's hash) (`subs.py`). Don't add analytics or other third-party calls.
 7. **Paths:** h5ai expects rawurlencode-style paths. Always pass paths through `norm_path()` (server) and keep hrefs encoded end to end; decode only for display (`D.dec`).
 
 ## Layout
@@ -62,7 +62,11 @@ tests/           python3 -m unittest discover -s tests
 
 **Grouping & search (client, `movies.js`):** rows group by `norm(title)|year` (the same movie in 720p and 1080p, or on two servers, becomes one card with several *copies*). Search tokens ignore case, accents, dots and underscores, also match year and quality tokens, and fall back to edit-distance-1 fuzzy matching when nothing matches. `D.norm()` (JS) and `genres.norm()` (Python) **must stay identical**.
 
-**Playback:** `#/watch?t=<title>&v=<host>|<href>&v=…&k=<groupKey>`. The player calls `/api/resolve`, which lists each copy's folder, picks the largest video file and range-checks copies in order until one answers. On a decode/network error or a 20 s stall the player tries the next copy (wrapping around). Browsers can't play HEVC/x265 or AC3/DTS audio, so the player detects that and offers VLC (`/api/play.m3u`). Copy order (`movies.playOrder`): online hosts first, then x264 before HEVC when the browser lacks HEVC, then the preferred quality (default 720p).
+**Playback:** `#/watch?t=<title>&v=<host>|<href>&v=…&k=<groupKey>`. The player calls `/api/resolve`, which lists each copy's folder, picks the largest video file and checks copies in order until one answers, reading 256 KB of the first working one to measure the server's real speed (`bps`). On a decode/network error or a 20 s stall the player tries the next copy (wrapping around). Browsers can't play HEVC/x265 or AC3/DTS audio, so the player detects that and offers VLC (`/api/play.m3u`). Copy order (`movies.playOrder`): online hosts first, then x264 before HEVC when the browser lacks HEVC, then the preferred quality (default 720p).
+
+**Smart buffering (`player.js`):** Chrome only reports ~3 s of `buffered` video for these MKV files and resumes a stalled video the moment a few frames arrive, so a slow server makes it stutter. Starting is immediate (`preload="auto"`). After a real stall (not a seek) the player pauses until `readyState` is 4 *and* a cushion of 2 s × stall count (max 12 s) has passed, then resumes. It shows the measured server speed next to the file's bitrate (size × 8 / duration) and offers a smaller copy when the server can't keep up; the same hint appears at start when the speed probe is already too slow. Don't base logic on `video.buffered` seconds (useless here), and don't pre-buffer while paused (Chrome barely fetches while paused).
+
+**Watched:** `D.isDone(h)` = marked `done`, or into the credits (last 5 min / 7 % of anything over 10 min). The player sends `done` with every save; the detail sheet's "Mark as watched" saves a `key:<groupKey>` entry. The server keeps the 60 newest in-progress entries and up to 2000 watched ones. Continue watching shows in-progress items (one card per show) and finished episodes with an "Up next"; the For you page has the Watched section; posters show a ✓ (watched) or a progress bar (`D.hidx`).
 
 **Subtitles:** the CC button opens the subtitle panel (`player.js renderSubs`). It holds:
 - the loaded tracks, with a ±0.5 s timing nudge that shifts the active track's cues;
@@ -71,16 +75,16 @@ tests/           python3 -m unittest discover -s tests
 
 `.srt`/`.vtt` files next to the video load via `/api/subtitle` (SRT→VTT on the server).
 
-Online search (`subs.py`) uses the keyless legacy REST API `rest.opensubtitles.org/search/…` with `X-User-Agent: TemporaryUserAgent`. Path parameters must be in alphabetical order (`episode-`, `imdbid-`, `moviebytesize-`, `moviehash-`, `query-`, `season-`, `sublanguageid-`), and only one language per request (`eng`, `ben`). For each language it runs three steps:
+Online search (`subs.py`) merges three keyless sources in parallel, OpenSubtitles first. OpenSubtitles uses the legacy REST API `rest.opensubtitles.org/search/…` with `X-User-Agent: TemporaryUserAgent`. Path parameters must be in alphabetical order (`episode-`, `imdbid-`, `moviebytesize-`, `moviehash-`, `query-`, `season-`, `sublanguageid-`), and only one language per request (`eng`, `ben`). For each language it runs three steps:
 1. A hash search: the OpenSubtitles hash needs only two 64 KB range reads from the BDIX server. These results are marked "Perfect sync".
 2. A title search filtered by name and year (or season/episode).
 3. A follow-up search by that movie's IMDb id.
 
-Results whose name matches the video's release name are marked "Made for this file" and listed first. Downloads only come from `dl.opensubtitles.org` (gzipped SRT); ad cues and `<font>` tags are stripped, and files are cached in `cache/subs/`. `api.opensubtitles.com` is blocked by some BD ISPs (court-order page), and podnapisi.net was unreachable, so neither is used. **Audio tracks:** only browsers with `video.audioTracks` (Safari) can switch; elsewhere the menu explains this and offers VLC.
+Results whose name matches the video's release name are marked "Made for this file" and listed first. **SubSource** (`api.subsource.net/v1/…`, the site's own JSON API, undocumented): `POST movie/search` → match title + year (or `movie/imdb` with the IMDb id OpenSubtitles found) → `GET subtitles/<slug>?language=english|bengali` (series: `<slug>/season-N`, episodes matched from the release name, Bengali digits too) → download needs a fresh token from `GET subtitle/<link>` each time; files are zips. **BanglaSubtitle.com** (Bangla only): `wp-json/wp/v2/wpdmpro?search=` → `?wpdmdl=<id>` zip. Result links are `https://dl.opensubtitles.org/…`, `ss:<link>` or `bs:<id>`; `/api/subs/get` accepts only those. Error pages arrive as "200 OK" HTML and are rejected (never cached); zips are opened and the matching-episode or largest `.srt` is used. Ad cues and `<font>` tags are stripped, and files are cached in `cache/subs/`. `api.opensubtitles.com` is blocked by some BD ISPs (court-order page), podnapisi.net was unreachable, SubDL's API needs a key, and yifysubtitles/sub-scene sit behind Cloudflare challenges, so none of those are used. **Audio tracks:** only browsers with `video.audioTracks` (Safari) can switch; elsewhere the menu explains this and offers VLC.
 
 **Posters:** `/api/poster?host&href=<folder>` picks the smallest real image in the folder, makes a 300 px WebP/JPEG thumbnail (Pillow, else ffmpeg, else the original), and caches it in `cache/thumbs/`. The client loads posters only near the viewport (IntersectionObserver in `movies.js`). Bump the `v:` query param in the poster URLs if the thumbnail format changes.
 
-**History & suggestions:** the player saves progress every 15 s, on pause and on close (`POST /api/history`). Episodes are detected from `S01E05`-style names (`D.episodeInfo`), and when one ends the player offers the next file in the folder. Suggestions score movies by the genre weights in the For you chips (default Thriller and Action "mostly", Comedy and Romance "sometimes"), plus small boosts for IMDb Top 250, recent years and 1080p, with a daily shuffle.
+**History & suggestions:** the player saves progress every 20 s, on pause and on close (`POST /api/history`, quietly: no page re-render). Episodes are detected from `S01E05`-style names (`D.episodeInfo`); when one ends the player counts down 10 s and plays the next file in the folder (Cancel stops it). The subtitle panel's "Auto-add" setting (`autoSub`: English/Bangla) searches and applies the best subtitle when a video starts. Suggestions score movies by the genre weights in the For you chips (default Thriller and Action "mostly", Comedy and Romance "sometimes"), plus small boosts for IMDb Top 250, recent years and 1080p, with a daily shuffle.
 
 ## API (all GET unless noted)
 
@@ -95,10 +99,10 @@ Results whose name matches the video's release name are marked "Made for this fi
 | `/api/poster?host&href` | Poster thumbnail for a folder |
 | `/api/resolve?v=host\|href…` | Find and test playable files |
 | `/api/subtitle?host&href` | Subtitle file from the media server as WebVTT |
-| `/api/subs/search?title&year&season&episode&host&file` | Online subtitles, English + Bangla |
+| `/api/subs/search?title&year&season&episode&host&file` | Online subtitles, English + Bangla, 3 sources merged |
 | `/api/subs/get?link&enc` | Download one online subtitle as WebVTT |
 | `/api/play.m3u?host&href&title` | Playlist file for VLC |
-| `/api/history` · POST · DELETE `?id=` | Continue watching |
+| `/api/history` · POST · DELETE `?id=` | Continue watching + Watched (`done`) |
 | `/api/sources` · POST · DELETE `?id=` · `/api/detect?url=` | Manage servers |
 
 ## Adding a server
@@ -118,7 +122,7 @@ Then **Rebuild now** on the Servers page (or `POST /api/movies/reindex`). A new 
 python3 -m unittest discover -s tests
 python3 server.py --port 8091   # in another terminal, then:
 curl -s localhost:8091/app.js -o /tmp/chobi-app.js && node --check /tmp/chobi-app.js   # bundle must parse
-curl -s -H 'Accept-Encoding: gzip' -o /dev/null -w '%{size_download}\n' localhost:8091/app.js   # keep app.js under ~32 KB gz
+curl -s -H 'Accept-Encoding: gzip' -o /dev/null -w '%{size_download}\n' localhost:8091/app.js   # keep app.js under ~36 KB gz
 ```
 
 For container changes: `docker build -t chobi . && docker run --rm -p 8096:8090 -v chobi-test:/data chobi`, then check that `/api/movies/status` reaches `ready` and that a poster loads.

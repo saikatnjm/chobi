@@ -13,9 +13,10 @@
   function buildDom() {
     root.innerHTML = `
       <div class="pl-stage">
-        <video playsinline preload="metadata"></video>
+        <video playsinline preload="auto"></video>
         <div class="pl-center" aria-hidden="true"><span class="pl-bigbtn">${icon('play')}</span></div>
         <div class="pl-flash" aria-hidden="true"></div>
+        <div class="pl-bufinfo" hidden></div>
         <div class="pl-msg" hidden></div>
         <div class="pl-top">
           <button type="button" class="pl-btn" data-a="close" title="Back (Esc)" aria-label="Back">${icon('back')}</button>
@@ -57,9 +58,9 @@
     v.addEventListener('progress', syncBuf);
     v.addEventListener('durationchange', syncTime);
     v.addEventListener('volumechange', syncVol);
-    v.addEventListener('waiting', () => root.classList.add('buffering'));
-    v.addEventListener('playing', () => { root.classList.remove('buffering'); clearTimeout(stallTm); checkAudio(); });
-    v.addEventListener('canplay', () => root.classList.remove('buffering'));
+    v.addEventListener('waiting', onWaiting);
+    v.addEventListener('playing', () => { if (!buf) root.classList.remove('buffering'); clearTimeout(stallTm); checkAudio(); autoSubs(); });
+    v.addEventListener('canplay', () => { if (!buf) root.classList.remove('buffering'); });
     v.addEventListener('loadeddata', onLoaded);
     v.addEventListener('error', onError);
     v.addEventListener('ended', () => { showUi(true); upNext(); });
@@ -97,7 +98,8 @@
   /* ------------------------------------------------------------- open */
   async function open(title, cands, key) {
     if (!v) buildDom();
-    if (st) saveProgress();
+    if (st) { saveProgress(); clearInterval(st.nextTm); }
+    stopBuffer();
     root.hidden = false;
     document.body.classList.add('noscroll');
     const epi = D.episodeInfo(cands[0].href);
@@ -159,7 +161,7 @@
 
   function srcLabel(c) {
     const q = (/\b(2160p|1080p|720p|480p)\b/i.exec(D.dec(c.file || '')) || [])[1];
-    return [q, c.source, D.hostLabel(c.host), D.fmtSize(c.size)].filter(Boolean).join(' · ');
+    return [q, c.source, D.hostLabel(c.host), D.fmtSize(c.size), c.bps ? `${(c.bps / 1e6).toFixed(c.bps < 1e7 ? 1 : 0)} Mbps` : ''].filter(Boolean).join(' · ');
   }
 
   function onLoaded() {
@@ -170,14 +172,19 @@
       return next("the browser can't decode this video format");
     }
     const h = D.history.find((x) => x.url === v.currentSrc);
-    const saved = (h && h.pos) || store.get('pos:' + v.currentSrc, 0);
-    if (!st.resumed && saved > 60 && v.duration && saved < v.duration - 90) {
+    const saved = h ? (D.isDone(h) ? 0 : h.pos) : store.get('pos:' + v.currentSrc, 0);
+    if (!st.resumed && saved > 60 && v.duration && !D.isDone({ pos: saved, dur: v.duration })) {
       v.currentTime = saved;
       st.resumed = true;
       D.toast(`Resumed at ${D.fmtTime(saved)}. Press 0 to start over.`, 3500);
     }
     clearInterval(saveTm);
-    saveTm = setInterval(() => { if (!v.paused && v.currentTime > 30) saveProgress(); }, 15000);
+    saveTm = setInterval(() => { if (!v.paused && v.currentTime > 30) saveProgress(); }, 20000);
+    const c = st.cands[st.i];
+    if (c.bps && needBps() && c.bps < needBps() * 1.3 && smallerCopy()) {
+      message(`<div class="pl-note">This server is slow right now, so the video may pause to buffer.${speedHtml(true)}
+        <button type="button" class="btn sm ghost" data-a="dismiss">Keep this copy</button></div>`, true);
+    }
   }
 
   /* Continue watching: remember the file, position and (for episodes) the show. */
@@ -186,18 +193,19 @@
     const c = st.cands[st.i];
     const ep = D.episodeInfo(c.file || '');
     store.set('pos:' + v.currentSrc, Math.floor(v.currentTime));
+    const pos = Math.floor(v.currentTime), dur = Math.floor(v.duration);
     D.saveHistory({
       id: c.url, url: c.url, host: c.host, file: c.file, key: st.key || '',
       title: ep ? ep.show : st.title, show: ep ? ep.show : '', ep: ep ? ep.ep : '',
       poster: { host: c.host, href: D.posterFolder(c.file) },
-      pos: Math.floor(v.currentTime), dur: Math.floor(v.duration), ...(extra || {}),
-    });
+      pos, dur, done: D.isDone({ pos, dur }), ...(extra || {}),
+    }, true);
   }
 
   /* When an episode ends, offer the next file in the same folder. */
   async function upNext() {
     const c = st && st.cands[st.i];
-    if (!c || !D.episodeInfo(c.file)) return saveProgress();
+    if (!c || !D.episodeInfo(c.file)) return saveProgress({ done: true });
     let nxt = null;
     try {
       const folder = c.file.replace(/[^/]+$/, '');
@@ -208,11 +216,22 @@
       if (i >= 0 && vids[i + 1]) nxt = vids[i + 1].href;
     } catch (e) { /* ignore */ }
     const info = nxt && D.episodeInfo(nxt);
-    saveProgress(nxt ? { next: { host: c.host, file: nxt, ep: info ? info.ep : D.baseName(nxt) } } : {});
+    saveProgress({ done: true, ...(nxt ? { next: { host: c.host, file: nxt, ep: info ? info.ep : D.baseName(nxt) } } : {}) });
     if (!nxt || !st) return;
-    message(`<div class="pl-note">Up next: <b>${esc(info ? info.ep : D.baseName(nxt))}</b>
-      <a class="btn sm" href="${esc(D.watchHash(info ? info.show : st.title, [{ host: c.host, href: nxt }]))}" data-replace>${icon('play')}Play next episode</a>
-      <button type="button" class="btn sm ghost" data-a="dismiss">Close</button></div>`, true);
+    // Netflix-style: the next episode starts by itself after 10 seconds unless cancelled.
+    const href = D.watchHash(info ? `${info.show} · ${info.ep}` : st.title, [{ host: c.host, href: nxt }]);
+    let n = 10;
+    const draw = () => message(`<div class="pl-note">Up next: <b>${esc(info ? info.ep : D.baseName(nxt))}</b> in ${n} s
+      <a class="btn sm" href="${esc(href)}" data-replace>${icon('play')}Play now</a>
+      <button type="button" class="btn sm ghost" data-a="cancelnext">Cancel</button></div>`, true);
+    draw();
+    st.nextTm = setInterval(() => {
+      if (!st) return;
+      n -= 1;
+      if (n > 0) return draw();
+      clearInterval(st.nextTm);
+      location.replace(href);
+    }, 1000);
   }
 
   function onError() {
@@ -283,6 +302,8 @@
   function close() {
     if (!v) return;
     if (!v.ended) saveProgress();
+    if (st) clearInterval(st.nextTm);
+    stopBuffer();
     clearTimeout(stallTm); clearTimeout(audioTm); clearInterval(saveTm); clearTimeout(hideTm);
     st = null;
     v.pause();
@@ -298,7 +319,69 @@
   }
 
   /* --------------------------------------------------------- controls */
-  function toggle() { if (!v.getAttribute('src')) return; if (v.paused) v.play().catch(() => {}); else v.pause(); flash(v.paused ? 'pause' : 'play'); }
+  function toggle() {
+    if (!v.getAttribute('src')) return;
+    if (buf) { const resume = buf.resume; stopBuffer(); root.classList.remove('buffering'); if (resume) { v.play().catch(() => {}); flash('play'); return; } }
+    if (v.paused) v.play().catch(() => {}); else v.pause();
+    flash(v.paused ? 'pause' : 'play');
+  }
+
+  /* ---------------- Smart buffering ----------------
+     Chrome resumes a stalled video the moment a few frames arrive, so a slow server makes playback
+     stutter (play 1 s, stall, play 1 s…). After a stall we keep it paused until the browser says it
+     can play on (readyState 4) AND a short cushion has built up, longer after each stall. The server
+     measures its real speed when picking a copy; if it can't keep up with the file, we offer a smaller
+     copy. (Chrome only reports ~3 s of buffered video for these files, so we don't count seconds.) */
+  let buf = null;
+  function needBps() { const c = st && st.cands[st.i]; return c && c.size && v.duration ? (c.size * 8) / v.duration : 0; }
+  function smallerCopy() {
+    const c = st.cands[st.i];
+    return st.cands.map((x, i) => [x, i]).filter(([x, i]) => i !== st.i && !x.skip && x.size && c.size && x.size < c.size * 0.8)
+      .sort((p, q) => p[0].size - q[0].size)[0];
+  }
+  function speedHtml(offerSwitch) {
+    const c = st.cands[st.i], need = needBps(), have = c.bps;
+    if (!have) return '';
+    const slow = need && have < need * 1.3;
+    const smaller = offerSwitch && slow && smallerCopy();
+    return `<div class="pl-bufrate${slow ? ' slow' : ''}">Server speed ${(have / 1e6).toFixed(1)} Mbps${need ? ` · this file needs ${(need / 1e6).toFixed(1)}` : ''}</div>
+      ${smaller ? `<button type="button" class="btn sm" data-copyi="${smaller[1]}">Switch to smaller copy · ${esc(D.fmtSize(smaller[0].size))}</button>` : ''}`;
+  }
+  function onWaiting() {
+    root.classList.add('buffering');
+    if (!st || buf || v.seeking || st.i < 0 || v.currentTime < 1) return; // start-up and seeks: the browser handles those
+    st.stalls = (st.stalls || 0) + 1;
+    startBuffer(Math.min(12000, 2000 * st.stalls));
+  }
+  function startBuffer(minWait) {
+    stopBuffer();
+    if (!st) return;
+    buf = { minWait, t0: Date.now(), resume: !v.paused };
+    root.classList.add('buffering');
+    if (!v.paused) v.pause();
+    buf.timer = setInterval(tickBuffer, 400);
+    tickBuffer();
+  }
+  function stopBuffer() {
+    if (buf) clearInterval(buf.timer);
+    buf = null;
+    const el = v && $('.pl-bufinfo', root);
+    if (el) el.hidden = true;
+  }
+  function tickBuffer() {
+    if (!buf || !st) return stopBuffer();
+    const waited = Date.now() - buf.t0;
+    if ((v.readyState >= 4 && waited >= buf.minWait) || (v.readyState >= 3 && waited >= buf.minWait + 8000) || waited > 30000) {
+      const resume = buf.resume;
+      stopBuffer();
+      root.classList.remove('buffering');
+      if (resume) v.play().catch(() => { /* autoplay blocked: the user presses play */ });
+      return;
+    }
+    const el = $('.pl-bufinfo', root);
+    el.hidden = waited < 600;
+    el.innerHTML = `<div>Buffering · building a cushion${st.stalls > 1 ? ` (pause ${st.stalls})` : ''}</div>${speedHtml(true)}`;
+  }
   function seekBy(s) { if (!isFinite(v.duration)) return; v.currentTime = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + s)); flashText((s > 0 ? '+' : '−') + Math.abs(s) + ' s'); showUi(); }
   function fullscreen() {
     const el = $('.pl-stage', root);
@@ -438,6 +521,10 @@
     const m = /^(.*?)\s*\((\d{4})\)\s*$/.exec(st.title || '');
     return m ? { title: m[1], year: m[2] } : { title: (st.title || '').replace(/\.[a-z0-9]{2,4}$/i, ''), year: '' };
   }
+  function ensureSubs() {
+    if (!st.subs) st.subs = { ...subsQuery(), tab: store.get('subLang', 'all'), results: null, loading: false, error: '', applied: {}, failed: {} };
+    return st.subs;
+  }
   function openSubs() {
     if (!st || st.i < 0) return;
     const p = $('.pl-subs', root);
@@ -445,11 +532,22 @@
     p.hidden = !p.hidden;
     if (p.hidden) return;
     showUi(true);
-    if (!st.subs) {
-      st.subs = { ...subsQuery(), tab: store.get('subLang', 'all'), results: null, loading: false, error: '', applied: {} };
-      searchSubs();
-    }
+    const S = ensureSubs();
+    if (!S.results && !S.loading) searchSubs();
     renderSubs();
+  }
+  /* "Auto-add" setting: when a video starts without subtitles, find and add the best one in your language. */
+  async function autoSubs() {
+    const lang = store.get('autoSub', '');
+    if (!st || st.autoSubTried || !lang || st.i < 0) return;
+    st.autoSubTried = true;
+    if (Array.from(v.textTracks).some((t) => t.mode === 'showing')) return;
+    const S = ensureSubs();
+    if (!S.results) await searchSubs();
+    if (!st || st.subs !== S || !S.results) return;
+    let i = S.results.findIndex((r) => r.lang === lang);
+    if (i < 0 && lang !== 'eng') i = S.results.findIndex((r) => r.lang === 'eng');
+    if (i >= 0) applySub(i);
   }
   async function searchSubs() {
     const S = st.subs;
@@ -460,24 +558,32 @@
     if (S.season) { params.season = S.season; params.episode = S.episode; }
     try {
       const r = await D.api('subs/search', params);
-      if (st && st.subs === S) { S.results = r.results; S.hashed = r.hashed; }
+      if (st && st.subs === S) { S.results = r.results; S.hashed = r.hashed; S.sources = r.sources; }
     } catch (e) { S.error = e.message; S.results = []; }
     S.loading = false;
     renderSubs();
   }
-  async function applySub(i) {
+  async function applySub(i, tries = 0) {
     const S = st.subs;
     const r = S.results[i];
     if (S.applied[r.id] != null) { setSubs(S.applied[r.id]); renderSubs(); return; }
     S.busy = r.id; renderSubs();
     try {
-      const res = await fetch(`/api/subs/get?${new URLSearchParams({ link: r.link, enc: r.enc || '' })}`);
+      const res = await fetch(`/api/subs/get?${new URLSearchParams({ link: r.link, enc: r.enc || '', episode: S.episode || '' })}`);
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Download failed');
       const text = await res.text();
+      if (!st || st.subs !== S) return;
       const label = `${LANG_NAME[r.lang] || r.lang} · ${r.name.replace(/\.(srt|sub|vtt)$/i, '').slice(0, 40)}`;
       S.applied[r.id] = addTrackText(text, label, r.lang === 'ben' ? 'bn' : 'en');
       store.set('subLang', r.lang);
-    } catch (e) { D.toast(e.message, 3500); }
+    } catch (e) {
+      // The subtitle site sometimes refuses a download: quietly use the next one in the same language.
+      S.failed[r.id] = true;
+      const alt = S.results.findIndex((x) => x.lang === r.lang && !S.failed[x.id] && S.applied[x.id] == null);
+      S.busy = null;
+      if (tries < 2 && alt >= 0) { D.toast(`That subtitle didn't download. Trying another ${LANG_NAME[r.lang] || ''} one…`, 2500); return applySub(alt, tries + 1); }
+      D.toast(e.message, 3500);
+    }
     S.busy = null;
     renderSubs();
   }
@@ -515,7 +621,7 @@
           `<button type="button" role="tab" class="pm-chip${S.tab === k ? ' on' : ''}" data-subtab="${k}">${l}${S.results ? ` ${n}` : ''}</button>`).join('')}
       </div>
       <div class="ps-results">
-        ${S.loading ? '<div class="ps-empty"><span class="spinner"></span> Searching OpenSubtitles for English and Bangla…</div>'
+        ${S.loading ? '<div class="ps-empty"><span class="spinner"></span> Searching OpenSubtitles, SubSource and BanglaSubtitle for English and Bangla…</div>'
           : S.error ? `<div class="ps-empty">${esc(S.error)}</div>`
           : !S.results ? ''
           : !shown.length ? `<div class="ps-empty">No ${S.tab === 'all' ? '' : LANG_NAME[S.tab] + ' '}subtitles found. Try a shorter title${S.season ? '' : ' or remove the year'}.</div>`
@@ -525,14 +631,16 @@
             return `<button type="button" class="ps-row${active ? ' on' : ''}" data-sr="${i}">
               <span class="ps-lang ${r.lang}">${LANG_SHORT[r.lang] || r.lang}</span>
               <span class="ps-main"><span class="ps-name">${esc(r.name)}</span>
-                <span class="ps-meta">${r.exact ? '<b class="ps-sync">Made for this file</b>' : r.sync ? '<b class="ps-sync">Perfect sync</b>' : ''}${r.hi ? '<i>HI</i>' : ''}${r.cds > 1 ? `<i>${r.cds} CDs</i>` : ''}<span>${icon('download')}${ft(r.downloads)}</span></span></span>
+                <span class="ps-meta">${r.exact ? '<b class="ps-sync">Made for this file</b>' : r.sync ? '<b class="ps-sync">Perfect sync</b>' : ''}${r.hi ? '<i>HI</i>' : ''}${r.cds > 1 ? `<i>${r.cds} CDs</i>` : ''}${r.downloads ? `<span>${icon('download')}${ft(r.downloads)}</span>` : ''}<span>${esc(r.source || '')}</span></span></span>
               <span class="ps-act">${S.busy === r.id ? '<span class="spinner"></span>' : active ? 'On' : applied ? 'Use' : 'Add'}</span>
             </button>`;
           }).join('')}
       </div>
+      <div class="ps-auto"><span>Auto-add when a video starts</span>${[['', 'Off'], ['eng', 'English'], ['ben', 'Bangla']].map(([k, l]) =>
+        `<button type="button" class="pm-chip${store.get('autoSub', '') === k ? ' on' : ''}" data-autosub="${k}">${l}</button>`).join('')}</div>
       <div class="ps-foot">
         <button type="button" class="linkish" data-a="addsub">${icon('plus')} Add file from computer</button>
-        <span>Search: OpenSubtitles.org${S.hashed ? ' · matched by file' : ''}</span>
+        <span>${S.sources ? Object.entries(S.sources).map(([k, ok]) => ok ? esc(k) : `<s title="Did not answer">${esc(k)}</s>`).join(' · ') : 'OpenSubtitles · SubSource · BanglaSubtitle'}${S.hashed ? ' · file matched' : ''}</span>
       </div>`;
   }
 
@@ -574,12 +682,13 @@
   function onClick(e) {
     const rep = e.target.closest('a[data-replace]');
     if (rep) { e.preventDefault(); location.replace(rep.getAttribute('href')); return; }
-    const t = e.target.closest('[data-a],[data-speed],[data-sub],[data-copyi],[data-qpref],[data-copy],[data-audio],[data-sr],[data-subtab],[data-shift]');
+    const t = e.target.closest('[data-a],[data-speed],[data-sub],[data-copyi],[data-qpref],[data-copy],[data-audio],[data-sr],[data-subtab],[data-shift],[data-autosub]');
     const menu = $('.pl-menu', root);
     if (!t) { if (!menu.hidden && !e.target.closest('.pl-menu')) menu.hidden = true; return; }
     if (t.dataset.sr != null) return applySub(+t.dataset.sr);
     if (t.dataset.subtab) { st.subs.tab = t.dataset.subtab; return renderSubs(); }
     if (t.dataset.shift) return shiftSubs(+t.dataset.shift);
+    if (t.dataset.autosub != null) { store.set('autoSub', t.dataset.autosub); return renderSubs(); }
     const a = t.dataset.a;
     if (a === 'close') return D.goBack('#/');
     if (a === 'toggle') toggle();
@@ -591,6 +700,8 @@
     else if (a === 'cc') openSubs();
     else if (a === 'subsclose') $('.pl-subs', root).hidden = true;
     else if (a === 'dismiss') message('');
+    else if (a === 'cancelnext') { clearInterval(st.nextTm); message(''); }
+
     else if (a === 'addsub') $('.pl-subfile', root).click();
     else if (a === 'nextcopy') next('no sound in the browser');
     else if (a === 'menu') {

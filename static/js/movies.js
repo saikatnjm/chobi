@@ -212,6 +212,7 @@
           <span id="mcount" class="count"></span>
           <div class="bar">
             <select id="msort" class="pill" aria-label="Sort"></select>
+            <button type="button" id="msurprise" class="pill pill-btn" title="Open a random movie from this list">${icon('dice')}<span>Surprise me</span></button>
             <button type="button" id="mposters" class="pill pill-btn" aria-pressed="${M.posters}" title="Posters download small images from the servers. Turn off to save data.">${icon(M.posters ? 'image' : 'image-off')}<span>Posters</span></button>
           </div>
         </div>
@@ -274,6 +275,8 @@
         <div class="ptype"><span class="pt-title">${esc(g.t)}</span>${g.y ? `<span class="pt-year">${g.y}</span>` : ''}</div>
         ${img}${q}${rank}
         <span class="pplay">${icon('play')}</span>
+        ${D.hidx.watched.has(g.key) ? `<span class="pwatched" title="Watched">${icon('check')}</span>`
+          : D.hidx.prog.has(g.key) ? `<span class="cprog"><i style="width:${D.hidx.prog.get(g.key)}%"></i></span>` : ''}
       </div>
       <div class="pmeta"><div class="pt">${esc(g.t)}</div><div class="ps">${esc(meta)}${g.versions.length > 1 ? ` · ${g.versions.length} copies` : ''}</div></div>
     </a>`;
@@ -335,7 +338,11 @@
     box.hidden = !show;
     box.innerHTML = show && D.foryou ? D.foryou.continueRowHtml() : '';
   }
-  document.addEventListener('chobi:history', () => { if (M.el && M.el.isConnected) renderContinue(!$('#mrows', M.el).hidden); });
+  document.addEventListener('chobi:history', () => {
+    if (!M.el || !M.el.isConnected) return;
+    renderContinue(!$('#mrows', M.el).hidden);
+    M.rowsHtml = null; renderRows(); // refresh Watched ticks on the rows
+  });
   document.addEventListener('chobi:genres', () => { if (M.el && M.groups.length) renderFilters(); });
 
   function update() {
@@ -398,8 +405,15 @@
       if (t.id === 'msort') { M.sort = t.value; if (t.value !== 'relevance') store.set('msort', t.value); renderFilters(); update(); }
     });
     el.addEventListener('click', (e) => {
-      const t = e.target.closest('[data-f],#mposters,[data-mreload],[data-rail],[data-see]');
+      const t = e.target.closest('[data-f],#mposters,#msurprise,[data-mreload],[data-rail],[data-see]');
       if (!t) return;
+      if (t.id === 'msurprise') {
+        // A random pick from what's on screen (search + filters), skipping movies you've watched.
+        const pool = M.results.slice(0, 600).filter((g) => !D.hidx.watched.has(g.key));
+        const g = pool[Math.floor(Math.random() * pool.length)];
+        if (g) location.hash = '#/movie/' + encodeURIComponent(g.key); else D.toast('Nothing left to pick here');
+        return;
+      }
       if (t.dataset.rail) {
         const rail = t.parentElement.querySelector('.rail');
         rail.scrollBy({ left: +t.dataset.rail * rail.clientWidth * 0.85, behavior: 'smooth' });
@@ -488,6 +502,7 @@
             <a class="btn primary" href="${esc(D.watchHash(g.t + (g.y ? ` (${g.y})` : ''), order, g.key))}">${icon('play')}Play</a>
             <button type="button" class="btn" data-dl disabled>${icon('download')}Download</button>
             <button type="button" class="btn ghost" data-vlc disabled title="Opens a small playlist file in VLC or another player">${icon('vlc')}Open in VLC</button>
+            <button type="button" class="btn ghost${D.hidx.watched.has(g.key) ? ' on' : ''}" data-mw="${esc(g.key)}">${icon('check')}${D.hidx.watched.has(g.key) ? 'Watched' : 'Mark as watched'}</button>
           </div>
           <p class="hint">Play uses the first copy that responds and moves on to the next if a server is down or the format won't play in the browser.</p>
           <h3>${g.versions.length} ${g.versions.length === 1 ? 'copy' : 'copies'} on the servers</h3>
@@ -544,8 +559,17 @@
   }
   M.closeDetail = () => { sheet.hidden = true; sheet.innerHTML = ''; document.body.classList.remove('noscroll'); };
   sheet.addEventListener('click', (e) => {
-    const t = e.target.closest('[data-close],[data-copy],[data-dl],[data-vlc]');
+    const t = e.target.closest('[data-close],[data-copy],[data-dl],[data-vlc],[data-mw]');
     if (!t) return;
+    if (t.dataset.mw) {
+      const g = M.byKey.get(t.dataset.mw);
+      const on = !D.hidx.watched.has(g.key);
+      D.markWatched(g, on);
+      t.classList.toggle('on', on);
+      t.innerHTML = `${icon('check')}${on ? 'Watched' : 'Mark as watched'}`;
+      D.toast(on ? 'Added to Watched' : 'Removed from Watched');
+      return;
+    }
     if ('close' in t.dataset) D.goBack('#/');
     else if (t.dataset.copy) D.copy(t.dataset.copy);
     else if ('dl' in t.dataset && t.dataset.url) window.open(t.dataset.url, '_blank', 'noopener');

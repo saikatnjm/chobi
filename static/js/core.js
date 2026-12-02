@@ -129,19 +129,46 @@
   D.history = [];
   D.loadHistory = async () => {
     try { D.history = (await D.api('history')).items || []; } catch (e) { /* ignore */ }
+    D.indexHistory();
     document.dispatchEvent(new CustomEvent('chobi:history'));
     return D.history;
   };
-  D.saveHistory = (item) => {
+  D.saveHistory = (item, quiet) => {
     const i = D.history.findIndex((h) => h.id === item.id);
+    const wasDone = i >= 0 && D.isDone(D.history[i]);
     if (i >= 0) D.history.splice(i, 1);
     D.history.unshift({ ...item, at: Date.now() });
+    D.indexHistory();
     D.api('history', null, { method: 'POST', body: item }).catch(() => {});
+    if (!quiet || wasDone !== D.isDone(item)) document.dispatchEvent(new CustomEvent('chobi:history'));
   };
   D.deleteHistory = (id) => {
     D.history = D.history.filter((h) => h.id !== id);
+    D.indexHistory();
     D.api('history', { id }, { method: 'DELETE' }).catch(() => {});
     document.dispatchEvent(new CustomEvent('chobi:history'));
+  };
+  /* Finished = marked done, or into the end credits (last 5 min / 7% of a movie, last 15 s of a short clip). */
+  D.isDone = (h) => !!h && (h.done === true || (h.dur > 0 && (h.dur > 600
+    ? h.pos >= h.dur * 0.93 || h.dur - h.pos <= 300
+    : h.pos >= h.dur - 15)));
+  // Quick lookups for posters: which movies are watched, and how far the others got.
+  D.hidx = { watched: new Set(), prog: new Map() };
+  D.indexHistory = () => {
+    const watched = new Set(), prog = new Map();
+    for (const h of D.history) {
+      if (!h.key) continue;
+      if (D.isDone(h)) watched.add(h.key);
+      else if (h.dur && !prog.has(h.key)) prog.set(h.key, Math.round((h.pos / h.dur) * 100));
+    }
+    D.hidx = { watched, prog };
+  };
+  D.markWatched = (g, on) => {
+    if (on) {
+      D.saveHistory({ id: 'key:' + g.key, key: g.key, title: g.t + (g.y ? ` (${g.y})` : ''), poster: g.poster ? { host: g.poster.host, href: g.poster.href } : null, pos: 1, dur: 1, done: true });
+    } else {
+      D.history.filter((h) => h.key === g.key && D.isDone(h)).forEach((h) => D.deleteHistory(h.id));
+    }
   };
   /* "Show/Season 1/Show.S01E05.mkv" -> {show, ep: 'S01E05'} */
   D.episodeInfo = (href) => {
