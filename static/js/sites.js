@@ -5,6 +5,19 @@
   const { $, esc, icon } = D;
   const S = (D.sites = { app: null, links: null });
 
+  /* Pasted lists: "* https://site.net/ (Online)", markdown "[text](https://site.net/)", commas, spaces.
+     Every link once; "https://site.net" and "https://site.net/" count as the same. */
+  function parseLinks(text) {
+    const out = new Set();
+    for (let u of text.match(/https?:\/\/[^\s()[\]'"<>,]+/gi) || []) {
+      u = u.replace(/[.;:]+$/, '');
+      try { out.add(new URL(u).href); } catch (e) { /* not a link */ }
+    }
+    if (!out.size && text.trim()) out.add(text.trim()); // a bare "site.net": the server adds https://
+    return [...out];
+  }
+  S.parseLinks = parseLinks;
+
   function host(u) { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return u; } }
 
   function render() {
@@ -46,20 +59,19 @@
     if (!S.app || e.target.id !== 'linkForm') return;
     e.preventDefault();
     const f = e.target;
-    // Pasted lists ("* https://site.net/ (Online)" lines, commas, spaces): take every link once.
-    const found = [...new Set((f.url.value.match(/https?:\/\/[^\s)'"<>,]+/gi) || []).map((u) => u.replace(/[.;]+$/, '')))];
-    const urls = found.length ? found : [f.url.value.trim()];
+    const urls = parseLinks(f.url.value);
     const have = new Set((S.links || []).map((l) => l.url));
-    let added = 0;
-    try {
-      for (const url of urls) {
-        if (have.has(url)) continue;
+    let added = 0, bad = 0;
+    for (const url of urls) {
+      if (have.has(url)) continue;
+      try {
         S.links = (await D.api('links', null, { method: 'POST', body: { url, name: urls.length === 1 ? f.name.value : '' } })).links;
+        have.add(url);
         added++;
-      }
-      render();
-      D.toast(added ? `${added} site${added === 1 ? '' : 's'} added` : 'Already in your list');
-    } catch (err) { render(); D.toast(err.message, 3500); }
+      } catch (err) { bad++; } // one bad link must not stop the rest
+    }
+    render();
+    D.toast(`${added ? `${added} site${added === 1 ? '' : 's'} added` : 'Nothing new to add'}${bad ? ` · ${bad} link${bad === 1 ? '' : 's'} skipped` : ''}`, 3000);
   });
   document.addEventListener('click', async (e) => {
     const t = S.app && e.target.closest('[data-unlink]');
