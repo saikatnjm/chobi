@@ -199,6 +199,18 @@ select.pill { padding-right: 10px; }
 .ps-auto { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 16px; border-top: 1px solid rgb(255 255 255 / .08); font-size: 12.5px; }
 .ps-auto span { opacity: .6; margin-right: auto; }
 
+/* Sites page */
+.sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.site { display: flex; align-items: center; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding-right: 6px; }
+.site:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.site-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 14px; }
+.site-main > svg { width: 16px; height: 16px; color: var(--muted); }
+.site-ico { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; flex: none; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 18px; }
+.site-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.site-txt span { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.addform .addname { flex: 0 1 200px; }
+@media (max-width: 520px) { .addform { flex-wrap: wrap; } .addform .addname { flex: 1 1 100%; } }
+
 /* Netflix-style rows */
 .rows { margin: 6px 0 18px; }
 .rows[hidden] { display: none; }

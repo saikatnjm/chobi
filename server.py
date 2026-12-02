@@ -431,6 +431,47 @@ def read_history():
         return []
 
 
+# Sites page: plain bookmarks to streaming websites (opened in a new tab, never played by Chobi).
+LINKS_FILE = DATA / "links.json"
+LINKS_LOCK = threading.Lock()
+
+
+def read_links():
+    for f in (LINKS_FILE, ROOT / "links.json"):  # the user's copy, else the bundled defaults
+        try:
+            return json.loads(f.read_text()).get("links", [])
+        except (OSError, ValueError):
+            continue
+    return []
+
+
+def save_links(links):
+    LINKS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = LINKS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"links": links}, indent=2, ensure_ascii=False) + "\n")
+    tmp.replace(LINKS_FILE)
+
+
+def add_link(body):
+    url = (body.get("url") or "").strip()
+    if not re.match(r"^https?://", url, re.I):
+        url = "https://" + url
+    p = urllib.parse.urlsplit(url)
+    if p.scheme not in ("http", "https") or not re.fullmatch(r"[A-Za-z0-9.-]+(:\d+)?", p.netloc or ""):
+        raise ValueError("That doesn't look like a website address")
+    name = (body.get("name") or "").strip()[:60] or re.sub(r"^www\.", "", p.netloc)
+    note = (body.get("note") or "").strip()[:120]
+    with LINKS_LOCK:
+        links = [l for l in read_links() if l.get("url") != url]
+        links.append({"name": name, "url": url, "note": note})
+        save_links(links[:200])
+
+
+def remove_link(url):
+    with LINKS_LOCK:
+        save_links([l for l in read_links() if l.get("url") != url])
+
+
 def _write_history(hist):
     # In progress: the 60 most recent. Watched ("done"): kept much longer, it's the Watched list.
     live = [h for h in hist if not h.get("done")][:60]
@@ -718,7 +759,7 @@ def after_sources_change():
 # ------------------------------------------------------------------------ HTTP
 STATIC_CACHE = {}  # path -> (mtime, etag, raw, gz)
 # The browser loads one minified bundle; edit the files in static/js and reload.
-JS_ORDER = ["core", "movies", "player", "browse", "servers", "foryou", "main"]
+JS_ORDER = ["core", "movies", "player", "browse", "servers", "foryou", "sites", "main"]
 
 
 def minify_js(src):
@@ -948,6 +989,8 @@ class Handler(SimpleHTTPRequestHandler):
                                        {"Cache-Control": "max-age=86400"})
             if route == "history":
                 return self.send_json(200, {"items": read_history()})
+            if route == "links":
+                return self.send_json(200, {"links": read_links()})
             if route == "movies/status":
                 return self.send_json(200, MOVIES.status())
             if route == "sources":
@@ -1016,6 +1059,9 @@ class Handler(SimpleHTTPRequestHandler):
             if route == "/api/history":
                 save_history_item(self.read_json())
                 return self.send_json(200, {"ok": True})
+            if route == "/api/links":
+                add_link(self.read_json())
+                return self.send_json(200, {"links": read_links()})
             if route == "/api/movies/reindex":
                 return self.send_json(200, {"started": MOVIES.start()})
             return self.send_json(404, {"error": "No such API route"})
@@ -1031,6 +1077,9 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/history":
             delete_history_item(qid)
             return self.send_json(200, {"ok": True})
+        if parsed.path == "/api/links":
+            remove_link(urllib.parse.parse_qs(parsed.query).get("url", [""])[0])
+            return self.send_json(200, {"links": read_links()})
         if parsed.path != "/api/sources":
             return self.send_json(404, {"error": "No such API route"})
         try:

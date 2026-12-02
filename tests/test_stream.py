@@ -76,6 +76,31 @@ class ReadAhead(unittest.TestCase):
             self.assertEqual(s._covered(45), 45)
             self.assertEqual(s._first_missing(6), 40)
 
+    def test_frees_watched_part(self):
+        old = (stream.KEEP_BEHIND, stream.KEEP_ENDS, stream.MIN_FREE)
+        stream.KEEP_BEHIND, stream.KEEP_ENDS, stream.MIN_FREE = 512 * 1024, 0, 64 * 1024
+        try:
+            s = stream.get(self.url.replace("movie", "trim"))
+            self.read(s, 0, len(DATA) - 1)  # "watch" the whole file
+            used_before = os.stat(s.path).st_blocks * 512
+            with s.cv:
+                s.target = 2_500_000
+                s._trim()
+                self.assertGreater(s.ranges[0][0], 1_500_000)  # early part freed, the rest kept
+            if stream._fallocate:
+                self.assertLess(os.stat(s.path).st_blocks * 512, used_before - 1_000_000)
+            self.assertEqual(self.read(s, 100_000, 200_000), DATA[100_000:200_001])  # comes back on rewind
+        finally:
+            stream.KEEP_BEHIND, stream.KEEP_ENDS, stream.MIN_FREE = old
+
+    def test_new_movie_drops_others(self):
+        a = stream.get(self.url.replace("movie", "aaa"))
+        self.read(a, 0, 1000)
+        b = stream.get(self.url.replace("movie", "bbb"))
+        self.assertIsNone(stream.find(a.url))
+        self.assertFalse(a.path.exists())
+        self.assertIs(stream.find(b.url), b)
+
     def test_budget_evicts_idle_movies(self):
         old = stream.BUDGET
         try:

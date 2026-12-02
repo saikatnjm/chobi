@@ -1,0 +1,8 @@
+{
+  "_help": "Websites shown on Chobi's Sites page (they open in a new tab; Chobi doesn't play from them). Edit here or on the Sites page.",
+  "links": [
+    { "name": "Bioscope+", "url": "https://www.bioscopeplus.com/", "note": "Bangladeshi OTT: movies, dramas, live TV" },
+    { "name": "Bongo", "url": "https://bongobd.com/", "note": "Bangla movies, dramas and originals" },
+    { "name": "iflix", "url": "https://play.iflix.com/", "note": "Asian movies and series" }
+  ]
+}

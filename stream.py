@@ -3,19 +3,26 @@
 Browsers keep only ~10-30 s of video in hand, so a BDIX server that slows down for a
 moment makes playback stop. With smooth playback on, the player reads the video from
 Chobi (`/api/stream`) instead of the server, and Chobi keeps ONE connection to the
-server downloading well ahead of where you are watching (READ_AHEAD, default 300 MB)
+server downloading well ahead of where you are watching (READ_AHEAD, default 250 MB)
 into a sparse file under cache/stream/. Seeking just moves the download.
+
+Small on disk, only the movie you are watching:
+- what you have already watched is freed as you go: everything more than KEEP_BEHIND
+  (50 MB) behind you is punched out of the file (Linux fallocate), so one movie uses
+  about READ_AHEAD + KEEP_BEHIND (~300 MB) at most, however long it is;
+- starting another movie deletes the cache of every movie nobody is playing, and a
+  movie's cache is deleted 10 minutes after its player closes.
 
 - Range requests are served from what is already on disk; a reader waits (max 30 s)
   for bytes that are still coming.
 - The downloader follows the reader that last needed new data; it pauses when it is
   READ_AHEAD past that point and continues as playback moves on.
-- The whole cache is kept under BUDGET (default 4 GB); the least recently used movies
-  are deleted first. The folder is emptied when Chobi starts.
+- BUDGET (default 1 GB) is a last safety cap; the folder is emptied when Chobi starts.
 
-Settings (environment): CHOBI_READAHEAD_MB (300), CHOBI_STREAM_CACHE_GB (4).
+Settings (environment): CHOBI_READAHEAD_MB (250), CHOBI_KEEP_BEHIND_MB (50), CHOBI_STREAM_CACHE_GB (1).
 """
 
+import ctypes
 import hashlib
 import os
 import shutil
@@ -26,12 +33,34 @@ import urllib.request
 from pathlib import Path
 
 CHUNK = 256 * 1024
-READ_AHEAD = int(os.environ.get("CHOBI_READAHEAD_MB", "300")) * 1024 * 1024
-BUDGET = int(float(os.environ.get("CHOBI_STREAM_CACHE_GB", "4")) * 1024 ** 3)
+READ_AHEAD = int(os.environ.get("CHOBI_READAHEAD_MB", "250")) * 1024 * 1024
+KEEP_BEHIND = int(os.environ.get("CHOBI_KEEP_BEHIND_MB", "50")) * 1024 * 1024
+BUDGET = int(float(os.environ.get("CHOBI_STREAM_CACHE_GB", "1")) * 1024 ** 3)
+IDLE_DELETE = 600  # seconds after the player closes before a movie's cache is deleted
+KEEP_ENDS = 2 * 1024 * 1024  # never free the first/last 2 MB (headers, seek index): seeks stay instant
+MIN_FREE = 4 * 1024 * 1024   # free in pieces of at least this size
 DIR = Path(os.environ.get("CHOBI_DATA") or Path(__file__).resolve().parent) / "cache" / "stream"
 UA = "Chobi/2.0 (local media front end)"
 WAIT = 30  # seconds a reader waits for missing bytes before giving up
 IDLE_STOP = 20  # seconds without any open request (player closed) before downloading stops
+# fallocate(PUNCH_HOLE | KEEP_SIZE) frees bytes inside a file; Linux only (glibc and musl).
+try:
+    _fallocate = ctypes.CDLL(None, use_errno=True).fallocate
+    _fallocate.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int64, ctypes.c_int64]
+except (OSError, AttributeError):
+    _fallocate = None
+
+
+def _punch(path, start, length):
+    if not _fallocate or length <= 0:
+        return False
+    fd = os.open(path, os.O_RDWR)
+    try:
+        return _fallocate(fd, 3, start, length) == 0
+    finally:
+        os.close(fd)
+
+
 CTYPES = {"mkv": "video/x-matroska", "mp4": "video/mp4", "m4v": "video/mp4", "webm": "video/webm",
           "avi": "video/x-msvideo", "mov": "video/quicktime", "ts": "video/mp2t"}
 
@@ -91,6 +120,27 @@ class Stream:
                 merged.append([a, b])
         self.ranges = merged
 
+    def _remove(self, s, e):
+        out = []
+        for a, b in self.ranges:
+            if b <= s or a >= e:
+                out.append([a, b])
+                continue
+            if a < s:
+                out.append([a, s])
+            if b > e:
+                out.append([e, b])
+        self.ranges = out
+
+    def _trim(self):
+        """Free what is already watched: bytes more than KEEP_BEHIND behind every open reader."""
+        low = min(list(self.active.values()) + [self.target])
+        cut = low - KEEP_BEHIND
+        for a, b in [r[:] for r in self.ranges]:
+            s, e = max(a, KEEP_ENDS), min(b, cut, self.size - KEEP_ENDS)
+            if e - s >= MIN_FREE and _punch(self.path, s, e - s):
+                self._remove(s, e)
+
     def cached_bytes(self):
         return sum(e - s for s, e in self.ranges)
 
@@ -145,7 +195,7 @@ class Stream:
         with urllib.request.urlopen(req, timeout=15) as r, open(self.path, "r+b") as f:
             if r.status != 206:
                 raise OSError("range request ignored")
-            pos, t0 = start, time.time()
+            pos, t0, freed_at = start, time.time(), start
             while True:
                 with self.cv:
                     if (self.restart or pos >= self.size or pos - self.target >= READ_AHEAD or self._covered(pos) > pos
@@ -163,6 +213,9 @@ class Stream:
                     self.head = pos
                     inst = len(data) / max(now - t0, 1e-3)
                     self.rate = inst if not self.rate else self.rate * 0.8 + inst * 0.2
+                    if pos - freed_at >= 16 * 1024 * 1024:  # every 16 MB, free what is far behind
+                        self._trim()
+                        freed_at = pos
                     self.cv.notify_all()
                 t0 = now
 
@@ -222,9 +275,21 @@ def get(url):
             return s
     s = Stream(url)  # probes the server outside the lock
     with _lock:
+        # A new movie started: drop the cache of every movie nobody is playing right now.
+        for other in list(_streams.values()):
+            if other.url != url and other.readers == 0:
+                _drop(other)
         _streams[url] = s
         _evict(keep=s)
     return s
+
+
+def _drop(s):
+    _streams.pop(s.url, None)
+    try:
+        s.path.unlink()
+    except OSError:
+        pass
 
 
 def find(url):
@@ -249,15 +314,14 @@ def _evict(keep):
 
 
 def housekeeping():
-    """Run every minute: evict over budget, drop failed or long-idle movies from memory."""
+    """Run every minute: free watched parts, delete closed movies, keep under budget."""
     with _lock:
         for s in list(_streams.values()):
-            if s.readers == 0 and (s.failed or time.time() - s.last_use > 6 * 3600):
-                _streams.pop(s.url, None)
-                try:
-                    s.path.unlink()
-                except OSError:
-                    pass
+            if s.readers == 0 and (s.failed or time.time() - s.last_use > IDLE_DELETE):
+                _drop(s)
+            else:
+                with s.cv:
+                    s._trim()
         if _streams:
             _evict(keep=None)
 
