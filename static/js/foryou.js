@@ -201,7 +201,7 @@
     if (!D.genres) D.loadGenres();
   };
   F.unmount = () => { F.app = null; };
-  ['chobi:genres', 'chobi:history', 'chobi:movies'].forEach((ev) => document.addEventListener(ev, () => {
+  ['chobi:genres', 'chobi:history', 'chobi:movies', 'chobi:ratings'].forEach((ev) => document.addEventListener(ev, () => {
     if (F.app) render();
     if (W.app) renderWatched();
     if (ev === 'chobi:history') syncNav();

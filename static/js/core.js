@@ -125,6 +125,26 @@
   };
   D.genresOf = (key) => (D.genres ? Object.keys(D.genres).filter((g) => D.genres[g].has(key)) : []);
 
+  /* IMDb + Rotten Tomatoes ratings (via the server): groupKey -> {imdb: 8.6, votes, rt: 73|null, id: 'tt…'} */
+  D.ratings = new Map();
+  D.loadRatings = async () => {
+    // The first build looks up the whole library, so keep polling quietly for up to ~40 min.
+    for (let i = 0; i < 120; i++) {
+      try {
+        const r = await D.api('ratings');
+        if (!r._pending) {
+          const m = new Map();
+          for (const [k, a] of Object.entries(r.ratings || {})) m.set(k, { imdb: (+a[0] || 0) / 10, votes: +a[1] || 0, rt: a[2] == null || isNaN(a[2]) ? null : Math.round(a[2]), id: String(a[3] || '') });
+          D.ratings = m;
+          document.dispatchEvent(new CustomEvent('chobi:ratings'));
+          return m;
+        }
+      } catch (e) { return null; }
+      await new Promise((res) => setTimeout(res, 20000));
+    }
+    return null;
+  };
+
   /* Watch history ("Continue watching"), stored by the local server. */
   D.history = [];
   D.loadHistory = async () => {

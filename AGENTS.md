@@ -19,7 +19,7 @@ Chobi (ছবি, "picture/movie" in Bangla) is a small local web app for the fr
 3. **Stay light.** The app shell is currently ~45 KB gzipped in 3 requests (HTML, `app.js`, `app.min.css`). Check sizes after changes (see Verify). No web fonts, no CDNs, no images in the UI (icons are an inline SVG sprite).
 4. **Be gentle with the servers.** Cache listings (`list_cache`), crawl with a small worker pool (`movies.WORKERS = 4`), and rebuild the index at most once a day.
 5. **Local only.** The server binds to 127.0.0.1 by default. Mutating endpoints (POST/DELETE) require `Content-Type: application/json` and a same-origin `Origin`, so other websites can't drive them. Keep that.
-6. **Privacy.** Watch history stays in `cache/history.json` on this machine. The only internet requests are the anonymous Wikidata genre query (`genres.py`) and, when the user opens the subtitle panel, searches on OpenSubtitles.org, SubSource and BanglaSubtitle.com with the title/year/episode (OpenSubtitles also gets the file's hash) (`subs.py`). Don't add analytics or other third-party calls.
+6. **Privacy.** Watch history stays in `cache/history.json` on this machine. The only internet requests are the anonymous Wikidata genre query (`genres.py`), the Wikidata per-year IMDb-id/Rotten-Tomatoes queries and IMDb's public `title.ratings.tsv.gz` dataset (`ratings.py`) and, when the user opens the subtitle panel, searches on OpenSubtitles.org, SubSource and BanglaSubtitle.com with the title/year/episode (OpenSubtitles also gets the file's hash) (`subs.py`). Don't add analytics or other third-party calls.
 7. **Paths:** h5ai expects rawurlencode-style paths. Always pass paths through `norm_path()` (server) and keep hrefs encoded end to end; decode only for display (`D.dec`).
 
 ## Layout
@@ -28,6 +28,7 @@ Chobi (ছবি, "picture/movie" in Bangla) is a small local web app for the fr
 server.py        HTTP server + API, server registry (sources.json), adapters, posters, playback resolve
 movies.py        Movie index crawler + title/year/quality/language parser (cache/movies.json)
 genres.py        Genre lookup from Wikidata, matched to the index (cache/genres.json)
+ratings.py       IMDb rating + Rotten Tomatoes per movie: Wikidata (IMDb id, Tomatometer) + IMDb dataset, TSV caches, streamed
 links.json       Default bookmarks for the Sites page (Bioscope+, Bongo, iflix); the user's own list lives in DATA/links.json
 stream.py        Read-ahead cache for Smooth playback: sparse files in cache/stream/, Range serving, budget
 subs.py          Online subtitles (English + Bangla) from OpenSubtitles.org: search, hash match, download, ad cleanup
@@ -89,6 +90,8 @@ Results whose name matches the video's release name are marked "Made for this fi
 
 **Posters:** `/api/poster?host&href=<folder>` picks the smallest real image in the folder, makes a 300 px WebP/JPEG thumbnail (Pillow, else ffmpeg, else the original), and caches it in `cache/thumbs/`. The client loads posters only near the viewport (IntersectionObserver in `movies.js`). Bump the `v:` query param in the poster URLs if the thumbnail format changes.
 
+**Ratings (`ratings.py`):** Wikidata gives each film's IMDb id and Rotten Tomatoes Tomatometer (`P444` with qualifier `P447 = Q105584`; only values ending in `%`), one SPARQL query per release year (1930 → next year, 3 workers, ~6 min first time, refreshed monthly). Labels are read in `en` **and `mul`**: many famous films (The Dark Knight, Heat, Titanic) only have a language-neutral `mul` label now; `genres.py` uses the same filter. IMDb ratings come from IMDb's free dataset (`title.ratings.tsv.gz`, ~9 MB, weekly), kept only for ids Wikidata knows. Both caches are TSV (`cache/ratings_wd.tsv`, `cache/imdb_ratings.tsv`) and are **streamed** when matching: only rows for library titles are held in memory, and the result is kept as JSON/gzip bytes (a JSON version that loaded everything used ~150 MB extra; streaming uses ~7 MB). Matching is like genres: normalised title, year ±1, exact year first, then more votes; titles without a year are skipped. In the browser `D.ratings` (core.js) feeds the poster badges (IMDb yellow ★, RT tomato: red ≥ 60 %, green below), the detail line (links to imdb.com) and the "Top rated" sort.
+
 **History & suggestions:** the player saves progress every 20 s, on pause and on close (`POST /api/history`, quietly: no page re-render). Episodes are detected from `S01E05`-style names (`D.episodeInfo`); when one ends the player counts down 10 s and plays the next file in the folder (Cancel stops it). The subtitle panel's "Auto-add" setting (`autoSub`: English/Bangla) searches and applies the best subtitle when a video starts. Suggestions score movies by the genre weights in the For you chips (default Thriller and Action "mostly", Comedy and Romance "sometimes"), plus small boosts for IMDb Top 250, recent years and 1080p, with a daily shuffle.
 
 ## API (all GET unless noted)
@@ -101,6 +104,7 @@ Results whose name matches the video's release name are marked "Made for this fi
 | `/api/search?host&href&q` | h5ai recursive search |
 | `/api/movies` · `/api/movies/status` · POST `/api/movies/reindex` | Movie index |
 | `/api/genres` | `{genre: [groupKey…]}` for the library |
+| `/api/ratings` | `{built, ratings: {groupKey: [imdb×10, votes, rt% or null, "tt…"]}}` (202 while building, ETag/304) |
 | `/api/poster?host&href` | Poster thumbnail for a folder |
 | `/api/resolve?v=host\|href…` | Find and test playable files |
 | `/api/subtitle?host&href` | Subtitle file from the media server as WebVTT |
@@ -129,7 +133,7 @@ Then **Rebuild now** on the Servers page (or `POST /api/movies/reindex`). A new 
 python3 -m unittest discover -s tests
 python3 server.py --port 8091   # in another terminal, then:
 curl -s localhost:8091/app.js -o /tmp/chobi-app.js && node --check /tmp/chobi-app.js   # bundle must parse
-curl -s -H 'Accept-Encoding: gzip' -o /dev/null -w '%{size_download}\n' localhost:8091/app.js   # keep app.js under ~36 KB gz
+curl -s -H 'Accept-Encoding: gzip' -o /dev/null -w '%{size_download}\n' localhost:8091/app.js   # keep app.js under ~37 KB gz
 ```
 
 For container changes: `docker build -t chobi . && docker run --rm -p 8096:8090 -v chobi-test:/data chobi`, then check that `/api/movies/status` reaches `ready` and that a poster loads.

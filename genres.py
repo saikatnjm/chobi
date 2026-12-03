@@ -32,7 +32,7 @@ GENRES = {
     "Romance": "Q1054574",
 }
 QUERY = ('SELECT DISTINCT ?l ?y WHERE {{ ?f wdt:P31 wd:Q11424; wdt:P136/wdt:P279? wd:{qid}; wdt:P577 ?d. '
-         '?f rdfs:label ?l. FILTER(LANG(?l)="en") BIND(YEAR(?d) AS ?y) FILTER(?y >= 1940) }}')
+         '?f rdfs:label ?l. FILTER(LANG(?l) IN ("en", "mul")) BIND(YEAR(?d) AS ?y) FILTER(?y >= 1940) }}')
 
 
 def norm(s):

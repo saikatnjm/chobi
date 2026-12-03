@@ -181,12 +181,22 @@
       oldest: (a, b) => (a[0].y || 9999) - (b[0].y || 9999),
       title: (a, b) => a[0].n.localeCompare(b[0].n),
       rank: (a, b) => (a[0].rank || 999) - (b[0].rank || 999),
+      rating: (a, b) => {
+        const ra = D.ratings.get(a[0].key), rb = D.ratings.get(b[0].key);
+        return rateTier(ra) - rateTier(rb) || (rb ? rb.imdb : 0) - (ra ? ra.imdb : 0) || (rb ? rb.votes : 0) - (ra ? ra.votes : 0);
+      },
     }[sort] || ((a, b) => b[1] - a[1]);
     out.sort(by);
     M.results = out.map((x) => x[0]);
     M.facets = facets;
     M.effectiveSort = sort;
   }
+
+  // A handful of votes makes a 9.5 meaningless, so thinly-voted titles sort after the rest; unrated last.
+  const rateTier = (r) => (!r || !r.imdb ? 2 : r.votes < 2000 ? 1 : 0);
+  const voteFmt = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+  // Rotten Tomatoes convention: 60 % and up is "fresh" (red tomato), below is "rotten" (green splat).
+  const rtCls = (rt) => (rt >= 60 ? 'fresh' : 'rotten');
 
   /* ---------------------------------------------------------- render */
   function pageHtml() {
@@ -259,7 +269,7 @@
       <button type="button" class="pill pill-btn${f.dual ? ' on' : ''}" data-f="dual" aria-pressed="${f.dual}">Dual audio${F.dual ? ` <span class="n">${F.dual.toLocaleString()}</span>` : ''}</button>
       ${any ? `<button type="button" class="linkish" data-f="clear">Clear filters</button>` : ''}`;
     const hasQ = !!D.norm(f.q);
-    const sorts = [...(hasQ ? [['relevance', 'Best match']] : []), ['recent', 'Recently added'], ['newest', 'Newest release'], ['oldest', 'Oldest release'], ['title', 'Title A–Z'], ...(f.cat === 'IMDb Top 250' ? [['rank', 'IMDb rank']] : [])];
+    const sorts = [...(hasQ ? [['relevance', 'Best match']] : []), ['recent', 'Recently added'], ['newest', 'Newest release'], ['oldest', 'Oldest release'], ['title', 'Title A–Z'], ...(D.ratings.size || M.sort === 'rating' ? [['rating', 'Top rated']] : []), ...(f.cat === 'IMDb Top 250' ? [['rank', 'IMDb rank']] : [])];
     const cur = M.effectiveSort;
     $('#msort', M.el).innerHTML = sorts.map(([v, l]) => opt(v, l, cur)).join('');
   }
@@ -268,12 +278,14 @@
     const meta = [g.y, [...g.langs][0]].filter(Boolean).join(' · ');
     const q = g.best && g.best !== 'SD' ? `<span class="pq">${esc(g.best)}</span>` : '';
     const rank = g.rank ? `<span class="prank">#${g.rank}</span>` : '';
+    const r = D.ratings.get(g.key);
+    const rate = r && (r.imdb || r.rt != null) ? `<span class="prate">${r.imdb ? `<span class="pimdb" title="IMDb ${r.imdb.toFixed(1)}/10">★ ${r.imdb.toFixed(1)}</span>` : ''}${r.rt != null ? `<span class="prt ${rtCls(r.rt)}" title="Rotten Tomatoes ${r.rt}%">${icon('tomato')}${r.rt}%</span>` : ''}</span>` : '';
     const img = M.posters && g.poster
       ? `<img decoding="async" alt="" data-src="/api/poster?${new URLSearchParams({ host: g.poster.host, href: g.poster.href, v: 2 })}">` : '';
     return `<a class="pcard" href="#/movie/${encodeURIComponent(g.key)}" title="${esc(g.t)}${g.y ? ` (${g.y})` : ''}">
       <div class="poster" style="--h:${g.hue}">
         <div class="ptype"><span class="pt-title">${esc(g.t)}</span>${g.y ? `<span class="pt-year">${g.y}</span>` : ''}</div>
-        ${img}${q}${rank}
+        ${img}${q}${rank}${rate}
         <span class="pplay">${icon('play')}</span>
         ${D.hidx.watched.has(g.key) ? `<span class="pwatched" title="Watched">${icon('check')}</span>`
           : D.hidx.prog.has(g.key) ? `<span class="cprog"><i style="width:${D.hidx.prog.get(g.key)}%"></i></span>` : ''}
@@ -344,6 +356,14 @@
     M.rowsHtml = null; renderRows(); // refresh Watched ticks on the rows
   });
   document.addEventListener('chobi:genres', () => { if (M.el && M.groups.length) renderFilters(); });
+  document.addEventListener('chobi:ratings', () => {
+    M.rowsHtml = null;
+    if (!M.el || !M.groups.length) return;
+    if (!M.el.isConnected) { $('#mgrid', M.el).innerHTML = ''; return; } // mount() re-renders an empty grid
+    const keep = M.shown;
+    renderFilters(); update();
+    while (M.shown < keep && M.shown < M.results.length) more(); // keep the scroll position
+  });
 
   function update() {
     if (!M.el) return;
@@ -489,6 +509,11 @@
     document.title = `${g.t}${g.y ? ` (${g.y})` : ''} · Chobi`;
     const order = M.playOrder(g.versions);
     const langs = [...g.langs].join(', ');
+    const r = D.ratings.get(g.key);
+    const rateLine = r ? [
+      r.id ? `<a href="https://www.imdb.com/title/${encodeURIComponent(r.id)}/" target="_blank" rel="noopener noreferrer"><b class="imdb-tag">IMDb</b>${r.imdb ? ` ${r.imdb.toFixed(1)}/10${r.votes ? ` · ${esc(voteFmt.format(r.votes))} votes` : ''}` : ''}</a>` : r.imdb ? `<span><b class="imdb-tag">IMDb</b> ${r.imdb.toFixed(1)}/10</span>` : '',
+      r.rt != null ? `<span class="rt ${rtCls(r.rt)}">${icon('tomato')}Rotten Tomatoes ${r.rt}%</span>` : '',
+    ].filter(Boolean).join('<span class="sep">·</span>') : '';
     const posterImg = g.poster ? `<img alt="" src="/api/poster?${new URLSearchParams({ host: g.poster.host, href: g.poster.href, v: 2 })}">` : '';
     sheet.innerHTML = `<div class="sheet-backdrop" data-close></div>
       <div class="sheet-card" role="dialog" aria-modal="true" aria-label="${esc(g.t)}">
@@ -497,6 +522,7 @@
         <div class="sheet-body">
           <h2>${esc(g.t)}</h2>
           <div class="sheet-meta">${[g.y, langs, g.rank ? `IMDb Top 250 #${g.rank}` : '', g.coll].filter(Boolean).map(esc).join('<span class="sep">·</span>')}</div>
+          ${rateLine ? `<div class="sheet-rating">${rateLine}</div>` : ''}
           <div class="badges">${[...g.q].sort((a, b) => QRANK[b] - QRANK[a]).map((q) => `<span class="badge q">${esc(q)}</span>`).join('')}${[...g.tags].map((t) => `<span class="badge">${esc(t)}</span>`).join('')}</div>
           <div class="sheet-actions">
             <a class="btn primary" href="${esc(D.watchHash(g.t + (g.y ? ` (${g.y})` : ''), order, g.key))}">${icon('play')}Play</a>

@@ -107,5 +107,6 @@
   D.loadPortal().then(() => D.loadStatus());
   D.loadHistory();
   D.loadGenres();
+  D.loadRatings();
   onRoute();
 })();

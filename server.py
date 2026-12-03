@@ -41,6 +41,7 @@ from pathlib import Path
 
 import genres
 import movies
+import ratings
 import stream
 import subs
 
@@ -418,6 +419,7 @@ def movie_categories():
 
 MOVIES = movies.MovieIndex(lambda hid, href: list_dir(hid, href), movie_categories)
 GENRES = genres.Genres()
+RATINGS = ratings.Ratings()
 
 # Watch history ("Continue watching"), kept on this machine only.
 HISTORY_FILE = DATA / "cache" / "history.json"
@@ -962,6 +964,19 @@ class Handler(SimpleHTTPRequestHandler):
                 if res is None:
                     return self.send_json(202, {"building": GENRES.building, "error": GENRES.error})
                 return self.send_json(200, res, cache="no-cache")
+            if route == "ratings":
+                RATINGS.ensure_fresh()
+                res = RATINGS.payload(MOVIES.data)
+                if res is None:
+                    return self.send_json(202, RATINGS.status())
+                tag = f'"r{res[0]["built"]}-{MOVIES.data.get("built")}"'
+                hdr = {"ETag": tag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+                if self.headers.get("If-None-Match") == tag:
+                    return self.send_bytes(304, b"", "application/json", hdr)
+                if "gzip" in self.headers.get("Accept-Encoding", ""):
+                    return self.send_bytes(200, res[2], "application/json; charset=utf-8",
+                                           {**hdr, "Content-Encoding": "gzip"})
+                return self.send_bytes(200, res[1], "application/json; charset=utf-8", hdr)
             if route in ("stream", "stream/info"):
                 return self.serve_stream(route, q1)
             if route == "subs/search":
@@ -1096,7 +1111,8 @@ def main():
     ap.add_argument("--bind", default="127.0.0.1", help="use 0.0.0.0 to reach it from other devices")
     args = ap.parse_args()
     srv = ThreadingHTTPServer((args.bind, args.port), Handler)
-    threading.Thread(target=lambda: (load_registry(), MOVIES.ensure_fresh(), GENRES.ensure_fresh()), daemon=True).start()
+    threading.Thread(target=lambda: (load_registry(), MOVIES.ensure_fresh(), GENRES.ensure_fresh(),
+                                    RATINGS.ensure_fresh()), daemon=True).start()
 
     stream.reset()  # read-ahead cache maps live in memory, so old partial files are useless
 

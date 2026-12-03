@@ -49,6 +49,7 @@ So the setup is: **code on GitHub, Chobi running on a device at home, and every 
 
 ## What you get
 
+- **Ratings:** every poster shows its IMDb rating and Rotten Tomatoes score (about 18,000 of the library's movies have them), and Movies can be sorted by *Top rated*. Data comes from IMDb's free dataset and Wikidata, refreshed in the background.
 - **Movies:** one search box across every server. It ignores dots, underscores and typos ("dark.knight", "interstelar"). Filter by genre, year, language, category and quality. Rows for latest movies, IMDb Top 250 and more.
 - **For you:** *Continue watching* remembers the show, the episode and the minute you stopped at. Finished movies and episodes move to a separate *Watched* list with its own menu item (or mark one yourself), and posters show a ✓ or how far you got. Suggestions follow the genres you like (default: mostly thriller and action, sometimes comedy and romance; click a genre chip to change it).
 - **Subtitles:** press **CC** to search OpenSubtitles, SubSource and BanglaSubtitle at once for English and Bangla subtitles, and apply one with a click. Subtitles made for your exact file are listed first, ad lines are removed, and you can nudge the timing ±0.5 s. Turn on *Auto-add* and your language is added by itself whenever a video starts. You can also add your own `.srt`/`.vtt` file.
