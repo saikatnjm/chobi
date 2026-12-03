@@ -6,6 +6,7 @@
             #/b/<host><path>   a folder on a server
             #/servers          add / manage servers
             #/foryou           continue watching + suggestions
+            #/watched          everything you've finished
             #/sites            bookmarks to streaming websites */
 (() => {
   'use strict';
@@ -33,12 +34,13 @@
     if (m) { location.replace(`#/b/${m[1]}${m[2]}`); return null; }
     if (h === '#/servers') return { page: 'servers' };
     if (h === '#/foryou') return { page: 'foryou' };
+    if (h === '#/watched') return { page: 'watched' };
     if (h === '#/sites') return { page: 'sites' };
     return { page: 'movies' };
   }
 
   function showPage(name, route) {
-    const mod = { movies: D.movies, browse: D.browse, servers: D.servers, foryou: D.foryou, sites: D.sites }[name];
+    const mod = { movies: D.movies, browse: D.browse, servers: D.servers, foryou: D.foryou, watched: D.watched, sites: D.sites }[name];
     const key = name + (route ? `|${route.host}|${route.href}` : '');
     if (page && page.key === key) return;
     if (page && page.mod.unmount) page.mod.unmount();

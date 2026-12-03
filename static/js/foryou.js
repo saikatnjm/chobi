@@ -79,15 +79,54 @@
   function watchedHtml() {
     const list = D.history.filter(D.isDone);
     if (!list.length) return '';
-    const all = F.allWatched;
     return `<section class="rowsec">
-      <div class="wrap rowhead"><h2>Watched <span>${list.length}</span></h2>${list.length > 12 ? `<button type="button" class="linkish" data-watched-all>${all ? 'Show less' : 'See all'}</button>` : ''}</div>
-      ${all ? `<div class="wrap"><div class="posters">${list.map(watchedCard).join('')}</div></div>`
-        : `<div class="railwrap">
+      <div class="wrap rowhead"><h2>Watched <span>${list.length}</span></h2><a class="linkish" href="#/watched">See all</a></div>
+      <div class="railwrap">
         <button type="button" class="rail-arrow l" data-rail="-1" aria-label="Scroll left">${icon('back')}</button>
         <div class="rail">${list.slice(0, 24).map(watchedCard).join('')}</div>
         <button type="button" class="rail-arrow r" data-rail="1" aria-label="Scroll right">${icon('chev')}</button>
-      </div>`}</section>`;
+      </div></section>`;
+  }
+
+  /* ---- Watched page (#/watched): everything you finished, with a search box ---- */
+  const W = (D.watched = { app: null, q: '' });
+  function watchedGrid() {
+    const all = D.history.filter(D.isDone);
+    const q = D.norm(W.q);
+    const list = q ? all.filter((h) => D.norm(`${h.show || h.title} ${h.ep || ''}`).includes(q)) : all;
+    if (!all.length) return `<div class="empty"><b>Nothing here yet</b>Movies and episodes you finish, or mark with “Mark as watched”, appear here.</div>`;
+    return list.length ? `<div class="posters">${list.map(watchedCard).join('')}</div>` : `<div class="empty">Nothing you've watched matches “${esc(W.q)}”.</div>`;
+  }
+  function renderWatched() {
+    if (!W.app) return;
+    const n = D.history.filter(D.isDone).length;
+    W.app.innerHTML = `<div class="wrap page">
+      <div class="page-head"><div><h1 class="page-title">Watched</h1>
+        <p class="page-sub">${n ? `${n} title${n === 1 ? '' : 's'} you've finished, newest first. Finished means you reached the end credits, or marked it yourself.` : ''}</p></div></div>
+      ${n > 6 ? `<div class="btools"><label class="search">${icon('search', 'search-ico')}<input id="wq" type="search" placeholder="Find in Watched…" value="${esc(W.q)}" aria-label="Find in Watched" spellcheck="false"></label></div>` : ''}
+      <div id="wgrid">${watchedGrid()}</div>
+    </div>`;
+  }
+  W.mount = (app) => {
+    W.app = app;
+    document.title = 'Chobi · Watched';
+    renderWatched();
+    window.scrollTo(0, 0);
+    D.loadHistory();
+    if (!D.movies.groups.length && !D.movies.loading) D.movies.load();
+  };
+  W.unmount = () => { W.app = null; };
+  document.addEventListener('input', (e) => {
+    if (!W.app || e.target.id !== 'wq') return;
+    W.q = e.target.value;
+    $('#wgrid', W.app).innerHTML = watchedGrid();
+  });
+  // Show how many titles are in Watched next to the menu item.
+  function syncNav() {
+    const a = $('[data-nav="watched"]');
+    if (!a) return;
+    const n = D.history.filter(D.isDone).length;
+    a.innerHTML = `Watched${n ? ` <span class="nav-n">${n}</span>` : ''}`;
   }
 
   /* ---- Suggestions ---- */
@@ -140,14 +179,13 @@
         <div class="gchips" role="group" aria-label="Genres you like">${Object.keys(DEFAULT_W).map((g) =>
           `<button type="button" class="pill pill-btn${w[g] ? ' on' : ''}" data-gw="${esc(g)}" title="Click to change">${esc(g)} <span class="n">${LEVEL[w[g] || 0]}</span></button>`).join('')}</div>
       </div>
-      <div class="rows">${F.continueRowHtml() || `<div class="wrap"><p class="muted cempty">${icon('clock')} Movies and episodes you start will appear here, with the episode and the minute you stopped at.</p></div>`}`;
+      <div class="rows">${F.continueRowHtml() || `<div class="wrap"><p class="muted cempty">${icon('clock')} Movies and episodes you start will appear here, with the episode and the minute you stopped at.</p></div>`}${watchedHtml()}`;
     if (!D.movies.groups.length || !D.genres) {
       html += `<div class="wrap"><p class="muted"><span class="spinner"></span> ${D.genres ? 'Loading the movie library…' : 'Getting genre information (first time only, about 1 minute)…'}</p></div>`;
     } else if (sug) {
       html += rail('Picked for you', sug.picked);
       for (const r of sug.rows) html += rail(r.genre, r.list, r.genre);
     }
-    html += watchedHtml();
     html += '</div></div>';
     F.app.innerHTML = html;
     F.app.querySelectorAll('img[data-src]').forEach((i) => D.movies.watchImg(i));
@@ -163,16 +201,19 @@
     if (!D.genres) D.loadGenres();
   };
   F.unmount = () => { F.app = null; };
-  ['chobi:genres', 'chobi:history', 'chobi:movies'].forEach((ev) => document.addEventListener(ev, () => F.app && render()));
+  ['chobi:genres', 'chobi:history', 'chobi:movies'].forEach((ev) => document.addEventListener(ev, () => {
+    if (F.app) render();
+    if (W.app) renderWatched();
+    if (ev === 'chobi:history') syncNav();
+  }));
 
   // Shared click handling for Continue watching cards and rails (Movies page + For you).
   document.addEventListener('click', (e) => {
     const del = e.target.closest('[data-hdel]');
     if (del) { e.preventDefault(); D.deleteHistory(del.dataset.hdel); return; }
     if (!F.app) return;
-    const t = e.target.closest('[data-gw],[data-rail],[data-genre-see],[data-watched-all]');
+    const t = e.target.closest('[data-gw],[data-rail],[data-genre-see]');
     if (!t) return;
-    if ('watchedAll' in t.dataset) { F.allWatched = !F.allWatched; return render(); }
     if (t.dataset.rail) {
       const r = t.parentElement.querySelector('.rail');
       r.scrollBy({ left: +t.dataset.rail * r.clientWidth * 0.85, behavior: 'smooth' });
