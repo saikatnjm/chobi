@@ -274,6 +274,13 @@
     $('#msort', M.el).innerHTML = sorts.map(([v, l]) => opt(v, l, cur)).join('');
   }
 
+  // Shown on mouse hover (desktop): genres, else languages and qualities.
+  function hoverLine(g) {
+    const genres = D.genresOf(g.key);
+    const bits = genres.length ? genres : [...g.langs].slice(0, 2);
+    return [...bits, [...g.q].filter((q) => q !== 'SD').join(' / ')].filter(Boolean).join(' · ');
+  }
+
   function cardHtml(g) {
     const meta = [g.y, [...g.langs][0]].filter(Boolean).join(' · ');
     const q = g.best && g.best !== 'SD' ? `<span class="pq">${esc(g.best)}</span>` : '';
@@ -286,7 +293,8 @@
       <div class="poster" style="--h:${g.hue}">
         <div class="ptype"><span class="pt-title">${esc(g.t)}</span>${g.y ? `<span class="pt-year">${g.y}</span>` : ''}</div>
         ${img}${q}${rank}${rate}
-        <span class="pplay">${icon('play')}</span>
+        <span class="pplay" title="Play">${icon('play')}</span>
+        <span class="phover">${esc(hoverLine(g))}</span>
         ${D.hidx.watched.has(g.key) ? `<span class="pwatched" title="Watched">${icon('check')}</span>`
           : D.hidx.prog.has(g.key) ? `<span class="cprog"><i style="width:${D.hidx.prog.get(g.key)}%"></i></span>` : ''}
       </div>
@@ -583,6 +591,17 @@
         <a class="act" href="#/b/${esc(v.host)}${esc(folder)}" title="Open folder" aria-label="Open folder">${icon('folder')}</a>
       </div>`;
   }
+  // The ▶ on a poster plays straight away (the rest of the card opens the details).
+  document.addEventListener('click', (e) => {
+    const p = e.target.closest('.pcard .pplay');
+    if (!p) return;
+    const href = p.closest('.pcard').getAttribute('href') || '';
+    const g = href.startsWith('#/movie/') && M.byKey.get(D.dec(href.slice(8)));
+    if (!g) return;
+    e.preventDefault();
+    location.hash = D.watchHash(g.t + (g.y ? ` (${g.y})` : ''), M.playOrder(g.versions), g.key);
+  });
+
   M.closeDetail = () => { sheet.hidden = true; sheet.innerHTML = ''; document.body.classList.remove('noscroll'); };
   sheet.addEventListener('click', (e) => {
     const t = e.target.closest('[data-close],[data-copy],[data-dl],[data-vlc],[data-mw]');

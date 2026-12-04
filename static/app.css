@@ -175,6 +175,20 @@ select.pill { padding-right: 10px; }
 }
 .pplay svg { width: 22px; height: 22px; margin-left: 3px; }
 .pcard:hover .pplay { opacity: 1; transform: scale(1); }
+.pplay { cursor: pointer; }
+.pplay:hover { background: var(--accent); color: #fff; }
+/* Desktop hover: genres on a gradient at the bottom of the poster (ratings badges step aside) */
+.phover {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; padding: 36px 10px 10px; color: #fff; font-size: 12px; font-weight: 600;
+  line-height: 1.35; background: linear-gradient(transparent, rgb(0 0 0 / .88)); opacity: 0; transition: opacity .18s; pointer-events: none;
+}
+.phover:empty { display: none; }
+@media (hover: hover) {
+  .pcard:hover .phover { opacity: 1; }
+  .pcard:hover .prate, .pcard:hover .pwatched { opacity: 0; }
+  .prate, .pwatched { transition: opacity .18s; }
+}
+@media (hover: none) { .phover { display: none; } }
 @media (hover: none) { .pplay { display: none; } }
 .pmeta { padding: 0 2px; min-width: 0; }
 .pt { font-weight: 600; font-size: 14.5px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -229,6 +243,8 @@ select.pill { padding-right: 10px; }
 .rowhead h2 { margin: 0; font-size: 20px; letter-spacing: -.015em; }
 .rowhead h2 span { font-size: 14px; font-weight: 500; color: var(--muted); margin-left: 6px; letter-spacing: 0; }
 .railwrap { position: relative; max-width: 1320px; margin: 0 auto; }
+/* a soft fade at the right edge hints that the row scrolls */
+@media (min-width: 760px) { .railwrap::after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 44px; pointer-events: none; z-index: 2; background: linear-gradient(90deg, transparent, var(--bg)); } }
 .rail {
   display: grid; grid-auto-flow: column; grid-auto-columns: 158px; gap: 16px; overflow-x: auto; overscroll-behavior-x: contain;
   scroll-snap-type: x mandatory; scroll-padding: 0 16px; padding: 4px 16px 10px; scrollbar-width: none;
@@ -583,6 +599,15 @@ select.pill { padding-right: 10px; }
 .srv-hosts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 
 .tabbar { display: none; }
+/* Big screens: use the width, slightly bigger posters */
+@media (min-width: 1500px) {
+  .wrap, .topbar-inner, .railwrap { max-width: 1640px; }
+  .posters, .skel-posters { grid-template-columns: repeat(auto-fill, minmax(188px, 1fr)); gap: 32px 22px; }
+  .rail { grid-auto-columns: 190px; gap: 20px; }
+}
+/* Pages fade in instead of popping */
+#app > * { animation: fadein .22s ease; }
+@keyframes fadein { from { opacity: 0; transform: translateY(6px); } }
 @media (max-width: 760px) {
   /* Phones: bottom tab bar, solid (no blur: cheap to scroll), top bar hides while scrolling down */
   .nav { display: none; }
