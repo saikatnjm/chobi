@@ -1,4 +1,5 @@
-# Chobi: small image (~60 MB). Python stdlib app + Pillow for 20 KB poster thumbnails.
+# Chobi: Python stdlib app + Pillow for 20 KB poster thumbnails + ffmpeg for audio mode
+# (any audio track, AC3/DTS → AAC; video is only copied, never transcoded).
 FROM python:3.13-alpine
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -6,7 +7,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CHOBI_DATA=/data \
     CHOBI_IN_DOCKER=1
 
-RUN pip install --no-cache-dir pillow==11.3.0 \
+RUN apk add --no-cache ffmpeg \
+ && pip install --no-cache-dir pillow==11.3.0 \
  && adduser -D -u 1000 chobi \
  && mkdir -p /data && chown chobi:chobi /data
 

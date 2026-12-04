@@ -53,6 +53,7 @@
         <input type="file" class="pl-subfile" accept=".srt,.vtt,text/vtt" hidden>
       </div>`;
     v = $('video', root);
+    root.classList.toggle('lucid', !!store.get('lucid', false));
     v.volume = store.get('vol', 1);
     v.muted = store.get('muted', false);
     $('.pl-volr', root).value = v.muted ? 0 : v.volume;
@@ -67,6 +68,11 @@
     v.addEventListener('playing', () => { if (!buf) root.classList.remove('buffering'); clearTimeout(stallTm); checkAudio(); autoSubs(); });
     v.addEventListener('canplay', () => { if (!buf) root.classList.remove('buffering'); });
     v.addEventListener('loadeddata', onLoaded);
+    v.addEventListener('load', (e) => { // a subtitle track finished loading: move its cues onto the audio-mode clock
+      if (e.target.tagName !== 'TRACK' || !st || !st.cueOffset) return;
+      const t = e.target.track;
+      if (t && t.cues) Array.from(t.cues).forEach((c) => { c.startTime -= st.cueOffset; c.endTime -= st.cueOffset; });
+    }, true);
     v.addEventListener('error', onError);
     v.addEventListener('ended', () => { showUi(true); upNext(); });
     v.addEventListener('pause', () => saveProgress());
@@ -140,6 +146,9 @@
   function tryIndex(i) {
     clearTimeout(stallTm); clearTimeout(audioTm);
     if (!st) return;
+    st.remux = null;
+    st.probe = null;
+    applyCueOffset(0);
     while (i < st.cands.length && st.cands[i].skip) i++;
     if (i >= st.cands.length) return failAll();
     st.i = i;
@@ -165,6 +174,7 @@
     v.load();
     v.play().catch(() => { /* autoplay may be blocked; user can press play */ });
     syncCc();
+    fetchProbe(c);
     // A server that accepts the connection but sends nothing: move on.
     stallTm = setTimeout(() => { if (v.readyState < 2) next('stopped responding'); }, 20000);
   }
@@ -177,20 +187,21 @@
   function onLoaded() {
     clearTimeout(stallTm);
     root.classList.remove('buffering');
-    if (v.videoWidth === 0 && v.videoHeight === 0 && v.duration > 60) {
+    if (v.videoWidth === 0 && v.videoHeight === 0 && DUR() > 60) {
       // Audio played but the browser can't decode the picture (often HEVC/x265).
       return next("the browser can't decode this video format");
     }
     const src = st.cands[st.i].url; // the server's URL identifies the file, whichever way it is read
     const h = D.history.find((x) => x.url === src);
     const saved = h ? (D.isDone(h) ? 0 : h.pos) : store.get('pos:' + src, 0);
-    if (!st.resumed && saved > 60 && v.duration && !D.isDone({ pos: saved, dur: v.duration })) {
-      v.currentTime = saved;
+    if (!st.resumed && saved > 60 && DUR() && !D.isDone({ pos: saved, dur: DUR() })) {
       st.resumed = true;
+      if (!st.remux) v.currentTime = saved;
+      else if (st.remux.offset < 1) remuxLoad(saved);
       D.toast(`Resumed at ${D.fmtTime(saved)}. Press 0 to start over.`, 3500);
     }
     clearInterval(saveTm);
-    saveTm = setInterval(() => { if (!v.paused && v.currentTime > 30) saveProgress(); }, 20000);
+    saveTm = setInterval(() => { if (!v.paused && T() > 30) saveProgress(); }, 20000);
     const c = st.cands[st.i];
     if (c.bps && needBps() && c.bps < needBps() * 1.3 && smallerCopy()) {
       message(`<div class="pl-note">This server is slow right now, so the video may pause to buffer.${speedHtml(true)}
@@ -200,11 +211,11 @@
 
   /* Continue watching: remember the file, position and (for episodes) the show. */
   function saveProgress(extra) {
-    if (!st || st.i < 0 || !v.currentSrc || !isFinite(v.duration) || v.currentTime < 20) return;
+    if (!st || st.i < 0 || !v.currentSrc || !isFinite(DUR()) || T() < 20) return;
     const c = st.cands[st.i];
     const ep = D.episodeInfo(c.file || '');
-    store.set('pos:' + c.url, Math.floor(v.currentTime));
-    const pos = Math.floor(v.currentTime), dur = Math.floor(v.duration);
+    store.set('pos:' + c.url, Math.floor(T()));
+    const pos = Math.floor(T()), dur = Math.floor(DUR());
     D.saveHistory({
       id: c.url, url: c.url, host: c.host, file: c.file, key: st.key || '',
       title: ep ? ep.show : st.title, show: ep ? ep.show : '', ep: ep ? ep.ep : '',
@@ -248,6 +259,18 @@
   function onError() {
     if (!st || !v.getAttribute('src')) return;
     const c = st.cands[st.i];
+    if (st.remux) {
+      // ffmpeg couldn't do it (not installed, or the server refused): back to the original sound.
+      const at = T();
+      st.noRemux = true;
+      st.remux = null;
+      applyCueOffset(0);
+      D.toast("Couldn't switch the sound here; playing the original", 3500);
+      v.src = st.streaming ? `/api/stream?${new URLSearchParams({ host: c.host, href: c.file })}` : c.url;
+      if (at > 5) v.addEventListener('loadedmetadata', () => { v.currentTime = at; }, { once: true });
+      v.play().catch(() => {});
+      return;
+    }
     if (st.streaming && !c.noStream) {
       // The read-ahead cache couldn't serve this copy: play it straight from the server instead.
       c.noStream = true;
@@ -297,7 +320,7 @@
   function checkAudio() {
     clearTimeout(audioTm);
     audioTm = setTimeout(() => {
-      if (!st || v.paused || v.muted) return;
+      if (!st || v.paused || v.muted || st.remux || (st.probe && st.probe.available)) return; // audio mode fixes it
       if (typeof v.webkitAudioDecodedByteCount === 'number' && v.webkitAudioDecodedByteCount === 0 && v.currentTime > 3) {
         const c = st.cands[st.i];
         message(`<div class="pl-note">No sound? This file's audio format (often AC3/DTS) doesn't play in browsers.
@@ -352,7 +375,7 @@
      measures its real speed when picking a copy; if it can't keep up with the file, we offer a smaller
      copy. (Chrome only reports ~3 s of buffered video for these files, so we don't count seconds.) */
   let buf = null;
-  function needBps() { const c = st && st.cands[st.i]; return c && c.size && v.duration ? (c.size * 8) / v.duration : 0; }
+  function needBps() { const c = st && st.cands[st.i]; const d = DUR(); return c && c.size && d && isFinite(d) ? (c.size * 8) / d : 0; }
   function smallerCopy() {
     const c = st.cands[st.i];
     return st.cands.map((x, i) => [x, i]).filter(([x, i]) => i !== st.i && !x.skip && x.size && c.size && x.size < c.size * 0.8)
@@ -401,7 +424,112 @@
     el.hidden = waited < 600;
     el.innerHTML = `<div>Buffering · building a cushion${st.stalls > 1 ? ` (pause ${st.stalls})` : ''}</div>${speedHtml(true)}${st.streaming && st.cache ? `<div class="pl-bufrate">Downloaded ahead: ${esc(D.fmtSize(st.cache.ahead))}</div>` : ''}`;
   }
-  function seekBy(s) { if (!isFinite(v.duration)) return; v.currentTime = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + s)); flashText((s > 0 ? '+' : '−') + Math.abs(s) + ' s'); showUi(); }
+  function seekBy(s) { if (!isFinite(DUR())) return; seekTo(T() + s); flashText((s > 0 ? '+' : '−') + Math.abs(s) + ' s'); showUi(); }
+
+  /* ---------------- Movie time ----------------
+     In audio mode ffmpeg starts a new stream at every seek, so the <video> clock starts from 0 there.
+     T()/DUR()/seekTo() always speak in movie time; use them instead of v.currentTime/v.duration. */
+  function T() { return st && st.remux ? st.remux.offset + (v.currentTime || 0) : v.currentTime || 0; }
+  function DUR() { return st && st.remux ? st.remux.duration : v.duration; }
+  function seekTo(t) {
+    const d = DUR();
+    if (!isFinite(d)) return;
+    t = Math.max(0, Math.min(d - 0.5, t));
+    if (st && st.remux) {
+      // Already buffered just ahead? Jump inside the current stream; otherwise restart ffmpeg there.
+      const rel = t - st.remux.offset;
+      for (let k = 0; k < v.buffered.length; k++) if (rel >= v.buffered.start(k) && rel <= v.buffered.end(k)) { v.currentTime = rel; return; }
+      clearTimeout(st.seekTm);
+      st.seekTm = setTimeout(() => remuxLoad(t), 150);
+      return;
+    }
+    v.currentTime = t;
+  }
+
+  /* ---------------- Audio mode (ffmpeg on this PC) ----------------
+     Browsers play only the first audio track and can't play AC3/DTS. /api/probe lists the tracks;
+     /api/remux streams the same video (untouched) with the chosen track as AAC. */
+  const LANGS = { hin: 'Hindi', eng: 'English', tam: 'Tamil', tel: 'Telugu', ben: 'Bangla', bn: 'Bangla', mal: 'Malayalam', kan: 'Kannada', mar: 'Marathi',
+    kor: 'Korean', jpn: 'Japanese', chi: 'Chinese', zho: 'Chinese', spa: 'Spanish', fre: 'French', fra: 'French', ger: 'German', deu: 'German',
+    ita: 'Italian', rus: 'Russian', tur: 'Turkish', ara: 'Arabic', urd: 'Urdu', pan: 'Punjabi', guj: 'Gujarati', tha: 'Thai', ind: 'Indonesian', und: 'Unknown' };
+  const probes = new Map();
+  async function fetchProbe(c) {
+    let p = probes.get(c.url);
+    if (!p) {
+      try { p = await D.api('probe', { host: c.host, href: c.file }); } catch (e) { return; }
+      probes.set(c.url, p);
+    }
+    if (!st || st.cands[st.i] !== c) return;
+    st.probe = p;
+    if (!p.available || !p.audio || !p.audio.length || st.noRemux) return;
+    // Pick the language you chose last time if this file has it; switch when the browser can't play the first track.
+    const pref = store.get('audioLang', '');
+    const pi = pref ? p.audio.findIndex((a) => a.lang === pref) : -1;
+    const want = pi >= 0 ? pi : 0;
+    if (want !== 0 || !p.audio[0].ok) {
+      D.toast(want !== 0 ? `Playing ${trackName(p.audio[want])} audio` : 'Converting the sound so the browser can play it', 2500);
+      remuxLoad(T() > 1 ? T() : 0, want);
+    }
+  }
+  function trackName(a) {
+    const lang = LANGS[a.lang] || (a.lang ? a.lang.toUpperCase() : 'Track ' + (a.i + 1));
+    const title = (a.title || '').trim();
+    const useful = title && title.length < 30 && !/hdhub|www\.|\.(com|org|net)/i.test(title) && !title.toLowerCase().includes(lang.toLowerCase());
+    return lang + (useful ? ` (${title})` : '');
+  }
+  function remuxLoad(t, audio) {
+    if (!st) return;
+    const c = st.cands[st.i];
+    const a = audio != null ? audio : st.remux ? st.remux.audio : 0;
+    t = Math.max(0, t || 0);
+    st.remux = { offset: t, audio: a, duration: (st.probe && st.probe.duration) || DUR() };
+    const tok = (st.remuxTok = (st.remuxTok || 0) + 1);
+    applyCueOffset(t);
+    stopBuffer();
+    root.classList.add('buffering');
+    v.src = `/api/remux?${new URLSearchParams({ host: c.host, href: c.file, audio: a, t: t.toFixed(2) })}`;
+    v.play().catch(() => {});
+    syncTime();
+    // ffmpeg starts at the keyframe before t (0.3-8 s earlier), and the stream's clock starts ~0.08 s
+    // before that frame. Ask where it really starts so the clock and subtitles line up.
+    if (t > 0.5) {
+      D.api('probe', { host: c.host, href: c.file, t: t.toFixed(2) }).then((p) => {
+        if (!st || st.remuxTok !== tok || !st.remux || p.start == null) return;
+        st.remux.offset = Math.max(0, p.start - 0.08);
+        applyCueOffset(st.remux.offset);
+        syncTime();
+      }).catch(() => {});
+    }
+  }
+  function chooseAudio(i) {
+    const p = st.probe;
+    const a = p.audio[i];
+    store.set('audioLang', a.lang || '');
+    const at = T();
+    if (i === 0 && a.ok) {
+      if (!st.remux) return;
+      // Back to the file as it is (no ffmpeg).
+      const c = st.cands[st.i];
+      st.remux = null;
+      applyCueOffset(0);
+      v.src = st.streaming ? `/api/stream?${new URLSearchParams({ host: c.host, href: c.file })}` : c.url;
+      if (at > 1) v.addEventListener('loadedmetadata', () => { v.currentTime = at; }, { once: true });
+      v.play().catch(() => {});
+    } else {
+      remuxLoad(at, i);
+    }
+    D.toast(`Audio: ${trackName(a)}`);
+  }
+  /* Subtitle cue times are movie times; in audio mode the video clock starts at the seek point. */
+  function applyCueOffset(off) {
+    if (!v || !st) return;
+    const d = (st.cueOffset || 0) - off;
+    st.cueOffset = off;
+    if (!d) return;
+    Array.from(v.textTracks).forEach((t) => {
+      if (t.cues) Array.from(t.cues).forEach((c) => { c.startTime += d; c.endTime += d; });
+    });
+  }
   function fullscreen(quiet) {
     const el = $('.pl-stage', root);
     if (document.fullscreenElement) {
@@ -432,7 +560,7 @@
         clearTimeout(tapTm); tapTm = null;
         streak = now - lastTap < 320 ? streak + 1 : 1;
         const dir = x < half ? -1 : 1;
-        if (isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + dir * 10));
+        if (isFinite(DUR())) seekTo(T() + dir * 10);
         flashSide(dir, streak * 10);
         lastTap = now; lastX = x;
         return;
@@ -477,6 +605,11 @@
     b.classList.toggle('dim', !has && !v.textTracks.length);
     b.classList.toggle('on', has && st && st.subOn);
   }
+  function setLucid(on) {
+    store.set('lucid', on);
+    root.classList.toggle('lucid', on);
+    D.toast(on ? 'Lucid mode on: sharper picture' : 'Lucid mode off');
+  }
   function flash(name) {
     const f = $('.pl-flash', root);
     f.className = 'pl-flash';
@@ -502,19 +635,23 @@
     if (paused) showUi(true); else showUi();
   }
   function syncTime() {
-    const d = v.duration || 0;
-    $('.pl-cur', root).textContent = D.fmtTime(v.currentTime);
+    const d = DUR() || 0;
+    if (st && st.dragTo != null) return; // the user is dragging the seek bar (audio mode)
+    $('.pl-cur', root).textContent = D.fmtTime(T());
     $('.pl-dur', root).textContent = D.fmtTime(d);
-    const pct = d ? (v.currentTime / d) * 100 : 0;
+    const pct = d ? (T() / d) * 100 : 0;
     $('.pl-played', root).style.width = pct + '%';
     $('.pl-knob', root).style.left = pct + '%';
-    $('.pl-seek', root).setAttribute('aria-valuenow', Math.floor(v.currentTime));
+    $('.pl-seek', root).setAttribute('aria-valuenow', Math.floor(T()));
   }
   /* Reload a copy and continue at the same moment (copy switch, smooth playback on/off, fallback). */
   function reload(i, note) {
-    const pos = v.currentTime;
+    const pos = T();
     tryIndex(i);
-    if (pos > 5) v.addEventListener('loadedmetadata', () => { v.currentTime = pos; }, { once: true });
+    if (pos > 5) {
+      st.resumed = true;
+      v.addEventListener('loadedmetadata', () => { if (st.remux) remuxLoad(pos); else v.currentTime = pos; }, { once: true });
+    }
     if (note) D.toast(note, 2500);
   }
 
@@ -529,7 +666,7 @@
       if (!st || !st.streaming || root.hidden) return clearInterval(cacheTm);
       try {
         const info = await D.api('stream/info', q);
-        if (!st || !info.size || !v.duration) return;
+        if (!st || st.remux || !info.size || !v.duration) return;
         st.cache = info;
         const at = (v.currentTime / v.duration) * info.size;
         const run = info.ranges.find(([a, b]) => a <= at + CHUNK_SLACK && b > at);
@@ -540,11 +677,12 @@
   const CHUNK_SLACK = 512 * 1024;
 
   function syncBuf() {
-    if (st && st.streaming && st.cache) return; // the read-ahead cache draws this bar
-    const d = v.duration;
-    if (!d || !v.buffered.length) return;
+    if (st && st.streaming && st.cache && !st.remux) return; // the read-ahead cache draws this bar
+    const d = DUR();
+    if (!d || !isFinite(d) || !v.buffered.length) return;
     let end = 0;
     for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) <= v.currentTime + 1) end = Math.max(end, v.buffered.end(i));
+    if (st && st.remux) end += st.remux.offset;
     $('.pl-buf', root).style.width = (end / d) * 100 + '%';
   }
   function syncVol() {
@@ -565,17 +703,28 @@
     const move = (e) => {
       const p = pos(e);
       $('.pl-hover', root).style.width = p * 100 + '%';
-      tip.textContent = D.fmtTime(p * (v.duration || 0));
+      tip.textContent = D.fmtTime(p * (DUR() || 0));
       tip.style.left = p * 100 + '%';
-      if (drag && isFinite(v.duration)) { v.currentTime = p * v.duration; syncTime(); }
+      if (drag && isFinite(DUR())) {
+        if (st && st.remux) { // audio mode: move the bar now, restart the stream when the finger/mouse lets go
+          st.dragTo = p * DUR();
+          $('.pl-played', root).style.width = p * 100 + '%';
+          $('.pl-knob', root).style.left = p * 100 + '%';
+          $('.pl-cur', root).textContent = D.fmtTime(st.dragTo);
+        } else { v.currentTime = p * DUR(); syncTime(); }
+      }
     };
     bar.addEventListener('mousemove', move);
     bar.addEventListener('mousedown', (e) => { drag = true; move(e); });
     bar.addEventListener('touchstart', (e) => { drag = true; move(e); }, { passive: true });
     window.addEventListener('mousemove', (e) => { if (drag) move(e); });
     window.addEventListener('touchmove', (e) => { if (drag) move(e); }, { passive: true });
-    window.addEventListener('mouseup', () => (drag = false));
-    window.addEventListener('touchend', () => (drag = false));
+    const endDrag = () => {
+      if (drag && st && st.dragTo != null) { const t = st.dragTo; st.dragTo = null; seekTo(t); }
+      drag = false;
+    };
+    window.addEventListener('mouseup', endDrag);
+    window.addEventListener('touchend', endDrag);
     bar.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowRight') { seekBy(5); e.preventDefault(); e.stopPropagation(); }
       if (e.key === 'ArrowLeft') { seekBy(-5); e.preventDefault(); e.stopPropagation(); }
@@ -740,17 +889,23 @@
       </div>`;
   }
 
-  // Only some browsers (Safari) expose audio tracks; others always play the file's default track.
+  // Audio tracks: from /api/probe (ffmpeg on this PC). Falls back to the browser's own list (Safari) or a VLC hint.
   function audioHtml() {
-    const at = v.audioTracks;
+    const p = st.probe;
     const c = st.cands[st.i];
+    if (p && p.available && p.audio && p.audio.length) {
+      const cur = st.remux ? st.remux.audio : 0;
+      return `<div class="pm-sec"><div class="pm-h">Audio</div>${p.audio.map((a, i) =>
+        `<button type="button" class="pm-item${i === cur ? ' on' : ''}" data-track="${i}">${esc(trackName(a))}<span class="pm-bad">${a.channels > 2 ? ` · ${a.channels === 6 ? '5.1' : a.channels + ' ch'}` : ''}${a.ok ? '' : ' · converted for the browser'}</span></button>`).join('')}
+        ${p.audio.length > 1 || !p.audio[0].ok ? '<div class="pm-empty">Other tracks play through Chobi (ffmpeg on this PC changes only the sound).</div>' : ''}</div>`;
+    }
+    const at = v.audioTracks;
     if (at && at.length > 1) {
       return `<div class="pm-sec"><div class="pm-h">Audio</div>${Array.from(at).map((a, i) =>
         `<button type="button" class="pm-item${a.enabled ? ' on' : ''}" data-audio="${i}">${esc(a.label || a.language || 'Track ' + (i + 1))}</button>`).join('')}</div>`;
     }
-    if (/dual|multi|hindi|eng/i.test(D.dec(c.file || ''))) {
-      return `<div class="pm-sec"><div class="pm-h">Audio</div><div class="pm-empty">This file has more than one audio track, but this browser plays only the default one. VLC lets you choose (Audio → Audio Track).</div>
-        <a class="pm-item" href="${esc(D.m3uUrl(c.host, c.file, st.title))}">${icon('vlc')} Open in VLC to pick audio</a></div>`;
+    if (p && p.available === false && /dual|multi|hindi|eng/i.test(D.dec(c.file || ''))) {
+      return `<div class="pm-sec"><div class="pm-h">Audio</div><div class="pm-empty">Choosing another language needs ffmpeg on the PC running Chobi.</div></div>`;
     }
     return '';
   }
@@ -768,6 +923,9 @@
       <div class="pm-sec"><div class="pm-h">Copies (server &amp; quality)</div>
         ${st.cands.map((c, i) => `<button type="button" class="pm-item${i === st.i ? ' on' : ''}" data-copyi="${i}">${esc(srcLabel(c))}${c.skip && i !== st.i ? ` <span class="pm-bad">· ${esc(c.skip)}</span>` : ''}</button>`).join('')}
       </div>
+      <div class="pm-sec"><div class="pm-h">Lucid mode</div><div class="pm-chips">${[['1', 'On'], ['0', 'Off']].map(([k, l]) =>
+        `<button type="button" class="pm-chip${(store.get('lucid', false) ? '1' : '0') === k ? ' on' : ''}" data-lucid="${k}">${l}</button>`).join('')}</div>
+        <div class="pm-empty">Sharper picture with a little more colour (press V).</div></div>
       <div class="pm-sec"><div class="pm-h">Smooth playback</div><div class="pm-chips">${[['1', 'On'], ['0', 'Off']].map(([k, l]) =>
         `<button type="button" class="pm-chip${(store.get('readAhead', true) ? '1' : '0') === k ? ' on' : ''}" data-smooth="${k}">${l}</button>`).join('')}</div>
         <div class="pm-empty">${st.streaming ? `Chobi downloads ahead of you so the video keeps going when the server slows down.${st.cache ? ` ${esc(D.fmtSize(st.cache.ahead))} ready ahead${st.cache.rate ? ` · ${(st.cache.rate / 1e6).toFixed(0)} Mbps` : ''}.` : ''}` : 'Reading straight from the server.'}</div></div>
@@ -781,7 +939,7 @@
   function onClick(e) {
     const rep = e.target.closest('a[data-replace]');
     if (rep) { e.preventDefault(); location.replace(rep.getAttribute('href')); return; }
-    const t = e.target.closest('[data-a],[data-speed],[data-sub],[data-copyi],[data-qpref],[data-copy],[data-audio],[data-sr],[data-subtab],[data-shift],[data-autosub],[data-smooth]');
+    const t = e.target.closest('[data-a],[data-speed],[data-sub],[data-copyi],[data-qpref],[data-copy],[data-audio],[data-sr],[data-subtab],[data-shift],[data-autosub],[data-smooth],[data-lucid],[data-track]');
     const menu = $('.pl-menu', root);
     if (!t) { if (!menu.hidden && !e.target.closest('.pl-menu')) menu.hidden = true; return; }
     if (t.dataset.sr != null) return applySub(+t.dataset.sr);
@@ -816,6 +974,8 @@
       menu.hidden = true;
       reload(i);
     } else if (t.dataset.qpref) { store.set('qpref', t.dataset.qpref); menu.innerHTML = menuHtml(); }
+    else if (t.dataset.track != null) { menu.hidden = true; chooseAudio(+t.dataset.track); }
+    else if (t.dataset.lucid != null) { setLucid(t.dataset.lucid === '1'); menu.innerHTML = menuHtml(); }
     else if (t.dataset.smooth != null) {
       store.set('readAhead', t.dataset.smooth === '1');
       st.cands[st.i].noStream = false;
@@ -837,11 +997,12 @@
       ArrowDown: () => { v.volume = Math.max(0, v.volume - 0.05); flashText(Math.round(v.volume * 100) + '%'); },
       m: () => { v.muted = !v.muted; flash(v.muted ? 'mute' : 'vol'); }, M: () => { v.muted = !v.muted; },
       f: fullscreen, F: fullscreen, c: toggleCc, C: toggleCc, i: pip,
+      v: () => setLucid(!store.get('lucid', false)), V: () => setLucid(!store.get('lucid', false)),
       '>': () => { const i = SPEEDS.indexOf(v.playbackRate); v.playbackRate = SPEEDS[Math.min(SPEEDS.length - 1, (i < 0 ? 2 : i) + 1)]; flashText(v.playbackRate + '×'); },
       '<': () => { const i = SPEEDS.indexOf(v.playbackRate); v.playbackRate = SPEEDS[Math.max(0, (i < 0 ? 2 : i) - 1)]; flashText(v.playbackRate + '×'); },
       Escape: () => { const m = $('.pl-menu', root), sp = $('.pl-subs', root); if (!sp.hidden) sp.hidden = true; else if (!m.hidden) m.hidden = true; else if (!document.fullscreenElement) D.goBack('#/'); },
     };
-    if (/^[0-9]$/.test(k) && isFinite(v.duration)) { v.currentTime = (v.duration * +k) / 10; showUi(); e.preventDefault(); return; }
+    if (/^[0-9]$/.test(k) && isFinite(DUR())) { seekTo((DUR() * +k) / 10); showUi(); e.preventDefault(); return; }
     if (map[k]) { map[k](); showUi(); e.preventDefault(); }
   });
 })();

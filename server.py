@@ -29,6 +29,7 @@ import io
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -42,6 +43,7 @@ from pathlib import Path
 import genres
 import movies
 import ratings
+import remux
 import stream
 import subs
 
@@ -266,6 +268,15 @@ def host_info(hid):
     if not h:
         raise ValueError("Unknown server")
     return h
+
+
+def video_url(q1):
+    """Original server URL of ?host&href, which must be a video file."""
+    h = host_info(q1.get("host", ""))
+    href = norm_path(q1.get("href", ""))
+    if ext_of(href) not in VIDEO_EXT or ".." in urllib.parse.unquote(href).split("/"):
+        raise ValueError("Not a video file")
+    return h["base"] + href
 
 
 # ---------------------------------------------------------------------- adapters
@@ -848,11 +859,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def serve_stream(self, route, q1):
         """Smooth playback: the video from the read-ahead cache (stream.py), with Range support."""
-        h = host_info(q1.get("host", ""))
-        href = norm_path(q1.get("href", ""))
-        if ext_of(href) not in VIDEO_EXT or ".." in urllib.parse.unquote(href).split("/"):
-            raise ValueError("Not a video file")
-        url = h["base"] + href
+        url = video_url(q1)
         if route == "stream/info":
             s = stream.find(url)
             return self.send_json(200, s.info() if s else {"size": None})
@@ -891,6 +898,52 @@ class Handler(SimpleHTTPRequestHandler):
         except (OSError, TimeoutError):
             # Player closed the request (seek/stop) or the server stopped sending: end this response.
             self.close_connection = True
+
+    def serve_probe(self, q1):
+        """Audio mode: the file's video codec and audio tracks (ffprobe). ?t= adds where a remux from t starts."""
+        url = video_url(q1)
+        try:
+            res = remux.probe(url)
+            if res.get("available") and q1.get("t"):
+                res = {**res, "start": remux.keyframe_before(url, remux.parse_args(q1)[1])}
+        except remux.RemuxError as e:
+            raise UpstreamError(str(e)) from e
+        return self.send_json(200, res)
+
+    def serve_remux(self, q1):
+        """Audio mode: video copied, one audio track as AAC stereo, live fragmented MP4 from ffmpeg."""
+        if not remux.available():
+            return self.send_json(501, {"error": "ffmpeg is not installed"})
+        url = video_url(q1)
+        audio, t = remux.parse_args(q1)
+        try:
+            info = remux.probe(url)
+        except remux.RemuxError as e:
+            raise UpstreamError(str(e)) from e
+        if audio >= len(info["audio"]):
+            raise ValueError("No such audio track")
+        if info.get("duration") and t >= info["duration"]:
+            raise ValueError("t is past the end of the video")
+        if self.command == "HEAD":
+            return self.send_bytes(200, b"", "video/mp4", {"Cache-Control": "no-store"})
+        job = remux.Job(remux.build_cmd(url, audio, t, (info.get("video") or {}).get("codec"), remux.FFMPEG))
+        try:
+            chunk = job.read()
+            if not chunk:  # headers only after ffmpeg produced something, so failures can still be JSON
+                return self.send_json(502, {"error": "ffmpeg could not play this file: " + job.error()})
+            self.close_connection = True  # no Content-Length: the end of the body is the end of the connection
+            self.send_response(200)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            while chunk:
+                self.wfile.write(chunk)
+                chunk = job.read()
+        except OSError:
+            pass  # player closed the request (seek/stop): stop ffmpeg now
+        finally:
+            job.stop()
 
     def do_HEAD(self):
         return self.do_GET()
@@ -980,6 +1033,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_bytes(200, res[1], "application/json; charset=utf-8", hdr)
             if route in ("stream", "stream/info"):
                 return self.serve_stream(route, q1)
+            if route == "probe":
+                return self.serve_probe(q1)
+            if route == "remux":
+                return self.serve_remux(q1)
             if route == "subs/search":
                 # Online subtitles (English + Bangla). host+file let us hash the video for perfect-sync matches.
                 url, size = None, None
@@ -1117,6 +1174,11 @@ def main():
 
     stream.reset()  # read-ahead cache maps live in memory, so old partial files are useless
 
+    def on_sigterm(*_):  # kill / docker stop: still exit at once, but take the audio-mode ffmpegs along
+        remux.stop_all()
+        os._exit(143)
+    signal.signal(signal.SIGTERM, on_sigterm)
+
     def autosave():
         n = 0
         while True:
@@ -1141,6 +1203,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
+        remux.stop_all()
         if _poster_dirty[0]:
             save_poster_map()
 
