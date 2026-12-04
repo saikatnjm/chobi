@@ -416,7 +416,14 @@ select.pill { padding-right: 10px; }
 .ps-tl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ps-radio { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgb(255 255 255 / .4); flex: none; }
 .ps-track.on .ps-radio { border-color: var(--accent); background: radial-gradient(var(--accent) 45%, transparent 50%); }
-.ps-timing { display: flex; align-items: center; gap: 8px; padding: 8px; font-size: 13px; }
+.ps-timing { display: flex; align-items: center; gap: 6px; padding: 8px; font-size: 13px; flex-wrap: wrap; }
+.ps-syncbox { border-top: 1px solid rgb(255 255 255 / .08); margin-top: 6px; padding-top: 4px; }
+.ps-hint { font-size: 12px; opacity: .65; padding: 0 8px 6px; line-height: 1.4; }
+.ps-lines { display: flex; flex-direction: column; gap: 2px; max-height: 210px; overflow: auto; padding: 0 4px 4px; }
+.ps-line { display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; border: 0; background: rgb(255 255 255 / .04); color: #fff; padding: 7px 8px; border-radius: 8px; font-size: 13px; cursor: pointer; line-height: 1.35; }
+.ps-line:hover { background: rgb(255 255 255 / .1); }
+.ps-line.on { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+.ps-line i { font-style: normal; font-variant-numeric: tabular-nums; opacity: .55; font-size: 11.5px; min-width: 38px; flex: none; }
 .ps-timing span { opacity: .6; margin-right: auto; }
 .ps-timing b { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
 .ps-search { display: flex; gap: 8px; padding: 14px 16px 8px; }

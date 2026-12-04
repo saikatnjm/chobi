@@ -68,11 +68,19 @@
     v.addEventListener('playing', () => { if (!buf) root.classList.remove('buffering'); clearTimeout(stallTm); checkAudio(); autoSubs(); });
     v.addEventListener('canplay', () => { if (!buf) root.classList.remove('buffering'); });
     v.addEventListener('loadeddata', onLoaded);
-    v.addEventListener('load', (e) => { // a subtitle track finished loading: move its cues onto the audio-mode clock
-      if (e.target.tagName !== 'TRACK' || !st || !st.cueOffset) return;
+    v.addEventListener('load', (e) => { // a subtitle track finished loading: restore its saved sync, fit the clock
+      if (e.target.tagName !== 'TRACK' || !st) return;
       const t = e.target.track;
-      if (t && t.cues) Array.from(t.cues).forEach((c) => { c.startTime -= st.cueOffset; c.endTime -= st.cueOffset; });
+      const saved = store.get(syncKey(t), null);
+      if (saved) { t._a = saved.a; t._b = saved.b; }
+      layoutCues(t);
     }, true);
+    v.addEventListener('timeupdate', () => { // keep the "tap the line you heard" list moving while the panel is open
+      if (!st || $('.pl-subs', root).hidden || Date.now() - (st.linesAt || 0) < 900) return;
+      st.linesAt = Date.now();
+      const box = $('#pslines', root);
+      if (box) box.innerHTML = linesHtml();
+    });
     v.addEventListener('error', onError);
     v.addEventListener('ended', () => { showUi(true); upNext(); });
     v.addEventListener('pause', () => saveProgress());
@@ -523,12 +531,87 @@
   /* Subtitle cue times are movie times; in audio mode the video clock starts at the seek point. */
   function applyCueOffset(off) {
     if (!v || !st) return;
-    const d = (st.cueOffset || 0) - off;
     st.cueOffset = off;
-    if (!d) return;
-    Array.from(v.textTracks).forEach((t) => {
-      if (t.cues) Array.from(t.cues).forEach((c) => { c.startTime += d; c.endTime += d; });
+    Array.from(v.textTracks).forEach(layoutCues);
+  }
+
+  /* ---------------- Subtitle sync ----------------
+     Every cue keeps its original time (_s0/_e0). Shown time = a·original + b − (audio-mode clock offset):
+     b is the delay (buttons, G/H keys, one tap), a fixes a subtitle that slowly drifts (two taps far apart,
+     e.g. made for a 25 fps video). The result is remembered per file and subtitle. */
+  function syncKey(t) { const c = st && st.cands[st.i]; return c && t ? `subsync:${c.url}|${t.label}` : ''; }
+  function layoutCues(t) {
+    if (!t || !t.cues || !st) return;
+    const a = t._a || 1, b = t._b || 0, off = st.cueOffset || 0;
+    const pa = t._la || 1, pb = t._lb || 0, poff = t._loff || 0; // what is applied right now
+    Array.from(t.cues).forEach((c) => {
+      if (c._s0 == null) { c._s0 = (c.startTime + poff - pb) / pa; c._e0 = (c.endTime + poff - pb) / pa; }
+      const start = Math.max(0, a * c._s0 + b - off);
+      c.startTime = start;
+      c.endTime = Math.max(start + 0.05, a * c._e0 + b - off);
     });
+    t._la = a; t._lb = b; t._loff = off;
+  }
+  function saveSync(t) {
+    const k = syncKey(t);
+    if (!k) return;
+    store.set(k, (t._a || 1) === 1 && !(t._b || 0) ? null : { a: t._a || 1, b: t._b || 0 });
+  }
+  function showingTrack() { return Array.from(v.textTracks).find((x) => x.mode === 'showing'); }
+  function delayText(t) {
+    const a = t._a || 1, now = T();
+    const b = a === 1 ? t._b || 0 : now - (now - (t._b || 0)) / a; // with a speed fix, the delay right here
+    return `${b > 0 ? '+' : b < 0 ? '−' : ''}${Math.abs(b).toFixed(1)} s${(t._a || 1) !== 1 ? ' · speed fixed' : ''}`;
+  }
+  // The lines around now (by the subtitle's own clock), so you can tap the one you just heard.
+  function linesHtml() {
+    const t = showingTrack();
+    if (!t || !t.cues || !t.cues.length) return '<div class="ps-empty">Loading subtitle…</div>';
+    if (t.cues[0]._s0 == null) layoutCues(t);
+    const now = T(), a = t._a || 1, b = t._b || 0; // movie time, so audio mode's restarted clock doesn't matter
+    if (!t._byTime || t._byTime.length !== t.cues.length) t._byTime = Array.from(t.cues).sort((x, y) => x._s0 - y._s0); // the browser re-sorts by shown time
+    const all = t._byTime;
+    let k = all.findIndex((c) => a * c._e0 + b >= now);
+    if (k < 0) k = all.length;
+    return all.slice(Math.max(0, k - 3), k + 4).map((c) => {
+      const txt = c.text.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+      const at = a * c._s0 + b;
+      const d = Math.round(at - now);
+      const active = at <= now && a * c._e0 + b >= now;
+      return `<button type="button" class="ps-line${active ? ' on' : ''}" data-heard="${c._s0}"><i>${d > 0 ? '+' : ''}${d} s</i>${esc(txt)}</button>`;
+    }).join('');
+  }
+  // "I just heard this line": move the subtitle so that line starts now. Two taps far apart also fix the speed.
+  function heardLine(s0) {
+    const t = showingTrack();
+    if (!t) return;
+    const m = T() - 0.3; // people tap a moment after the line starts
+    const pts = (t._pts || []).filter((p) => Math.abs(p.s - s0) > 30);
+    pts.push({ s: s0, m });
+    t._pts = pts.slice(-3);
+    let a = t._a || 1, b;
+    const sorted = t._pts.slice().sort((x, y) => x.s - y.s);
+    const p = sorted[0], q = sorted[sorted.length - 1];
+    if (q.s - p.s >= 60) { // the two taps furthest apart give the speed
+      const na = (q.m - p.m) / (q.s - p.s);
+      if (na > 0.85 && na < 1.15) { a = na; b = p.m - a * p.s; }
+    }
+    if (b == null) b = m - a * s0;
+    t._a = Math.round(a * 100000) / 100000;
+    t._b = Math.round(b * 100) / 100;
+    layoutCues(t);
+    saveSync(t);
+    D.toast(t._a !== 1 ? `Synced, and the speed is fixed (${delayText(t)})` : `Synced to that line (${delayText(t)})`, 3000);
+    renderSubs();
+  }
+  function resetSync() {
+    const t = showingTrack();
+    if (!t) return;
+    t._a = 1; t._b = 0; t._pts = [];
+    layoutCues(t);
+    saveSync(t);
+    D.toast('Subtitle timing reset');
+    renderSubs();
   }
   function fullscreen(quiet) {
     const el = $('.pl-stage', root);
@@ -833,10 +916,12 @@
     renderSubs();
   }
   function shiftSubs(delta) {
-    const t = Array.from(v.textTracks).find((x) => x.mode === 'showing');
-    if (!t || !t.cues) return;
-    Array.from(t.cues).forEach((c) => { c.startTime = Math.max(0, c.startTime + delta); c.endTime = Math.max(0.1, c.endTime + delta); });
-    t._shift = Math.round(((t._shift || 0) + delta) * 10) / 10;
+    const t = showingTrack();
+    if (!t || !t.cues) return D.toast('Turn subtitles on first (C)');
+    t._b = Math.round(((t._b || 0) + delta) * 100) / 100;
+    layoutCues(t);
+    saveSync(t);
+    D.toast(`Subtitle delay ${delayText(t)}`);
     renderSubs();
   }
   function renderSubs() {
@@ -854,7 +939,11 @@
       <div class="ps-sec">
         <button type="button" class="ps-track${on < 0 ? ' on' : ''}" data-sub="-1"><span class="ps-radio"></span>Off</button>
         ${tracks.map((t, i) => `<button type="button" class="ps-track${on === i ? ' on' : ''}" data-sub="${i}"><span class="ps-radio"></span><span class="ps-tl">${esc(t.label || 'Track ' + (i + 1))}</span></button>`).join('')}
-        ${on >= 0 ? `<div class="ps-timing"><span>Timing</span><button type="button" class="pm-chip" data-shift="-0.5">− 0.5 s</button><b>${(tracks[on]._shift || 0) > 0 ? '+' : ''}${(tracks[on]._shift || 0).toFixed(1)} s</b><button type="button" class="pm-chip" data-shift="0.5">+ 0.5 s</button></div>` : ''}
+        ${on >= 0 ? `<div class="ps-syncbox">
+          <div class="ps-timing"><span>Sync</span>${[['-1', '−1 s'], ['-0.1', '−0.1']].map(([d, l]) => `<button type="button" class="pm-chip" data-shift="${d}">${l}</button>`).join('')}<b>${delayText(tracks[on])}</b>${[['0.1', '+0.1'], ['1', '+1 s']].map(([d, l]) => `<button type="button" class="pm-chip" data-shift="${d}">${l}</button>`).join('')}<button type="button" class="pm-chip" data-a="resetsync" title="Back to the original timing">Reset</button></div>
+          <div class="ps-hint">Words come early or late? Tap the line you <b>just heard</b>. If it slowly drifts again later, tap another line then; the speed gets fixed too. Keys: G earlier, H later.</div>
+          <div class="ps-lines" id="pslines">${linesHtml()}</div>
+        </div>` : ''}
       </div>
       <form class="ps-search" data-subsform>
         <input name="q" value="${esc(S.title || '')}" placeholder="Movie or show title" aria-label="Title" spellcheck="false">
@@ -939,12 +1028,13 @@
   function onClick(e) {
     const rep = e.target.closest('a[data-replace]');
     if (rep) { e.preventDefault(); location.replace(rep.getAttribute('href')); return; }
-    const t = e.target.closest('[data-a],[data-speed],[data-sub],[data-copyi],[data-qpref],[data-copy],[data-audio],[data-sr],[data-subtab],[data-shift],[data-autosub],[data-smooth],[data-lucid],[data-track]');
+    const t = e.target.closest('[data-a],[data-speed],[data-sub],[data-copyi],[data-qpref],[data-copy],[data-audio],[data-sr],[data-subtab],[data-shift],[data-autosub],[data-smooth],[data-lucid],[data-track],[data-heard]');
     const menu = $('.pl-menu', root);
     if (!t) { if (!menu.hidden && !e.target.closest('.pl-menu')) menu.hidden = true; return; }
     if (t.dataset.sr != null) return applySub(+t.dataset.sr);
     if (t.dataset.subtab) { st.subs.tab = t.dataset.subtab; return renderSubs(); }
     if (t.dataset.shift) return shiftSubs(+t.dataset.shift);
+    if (t.dataset.heard != null) return heardLine(+t.dataset.heard);
     if (t.dataset.autosub != null) { store.set('autoSub', t.dataset.autosub); return renderSubs(); }
     const a = t.dataset.a;
     if (a === 'close') return D.goBack('#/');
@@ -957,6 +1047,7 @@
     else if (a === 'cc') openSubs();
     else if (a === 'subsclose') $('.pl-subs', root).hidden = true;
     else if (a === 'dismiss') message('');
+    else if (a === 'resetsync') resetSync();
     else if (a === 'cancelnext') { clearInterval(st.nextTm); message(''); }
 
     else if (a === 'addsub') $('.pl-subfile', root).click();
@@ -998,6 +1089,7 @@
       m: () => { v.muted = !v.muted; flash(v.muted ? 'mute' : 'vol'); }, M: () => { v.muted = !v.muted; },
       f: fullscreen, F: fullscreen, c: toggleCc, C: toggleCc, i: pip,
       v: () => setLucid(!store.get('lucid', false)), V: () => setLucid(!store.get('lucid', false)),
+      g: () => shiftSubs(-0.1), G: () => shiftSubs(-0.1), h: () => shiftSubs(0.1), H: () => shiftSubs(0.1),
       '>': () => { const i = SPEEDS.indexOf(v.playbackRate); v.playbackRate = SPEEDS[Math.min(SPEEDS.length - 1, (i < 0 ? 2 : i) + 1)]; flashText(v.playbackRate + '×'); },
       '<': () => { const i = SPEEDS.indexOf(v.playbackRate); v.playbackRate = SPEEDS[Math.max(0, (i < 0 ? 2 : i) - 1)]; flashText(v.playbackRate + '×'); },
       Escape: () => { const m = $('.pl-menu', root), sp = $('.pl-subs', root); if (!sp.hidden) sp.hidden = true; else if (!m.hidden) m.hidden = true; else if (!document.fullscreenElement) D.goBack('#/'); },

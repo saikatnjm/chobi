@@ -84,7 +84,7 @@ tests/           python3 -m unittest discover -s tests
 **Watched:** `D.isDone(h)` = marked `done`, or into the credits (last 5 min / 7 % of anything over 10 min). The player sends `done` with every save; the detail sheet's "Mark as watched" saves a `key:<groupKey>` entry. The server keeps the 60 newest in-progress entries and up to 2000 watched ones. Continue watching shows in-progress items (one card per show) and finished episodes with an "Up next"; Watched has its own menu item and page (`#/watched`, `D.watched` in foryou.js, with a count badge and a search box) plus a row right under Continue watching on For you; posters show a ✓ (watched) or a progress bar (`D.hidx`).
 
 **Subtitles:** the CC button opens the subtitle panel (`player.js renderSubs`). It holds:
-- the loaded tracks, with a ±0.5 s timing nudge that shifts the active track's cues;
+- the loaded tracks, with sync tools for the showing track. Every cue keeps its original time (`_s0`/`_e0`); `layoutCues(t)` shows it at `a·original + b − st.cueOffset` (`t._a` = speed, `t._b` = delay, cueOffset = the audio-mode clock). ±0.1/±1 s buttons and the G/H keys change `b`; tapping a line in the "lines around now" list (`linesHtml`, built in movie time and sorted by `_s0`, because the browser re-sorts cues by shown time) sets `b` so that line starts now, and two taps ≥60 s apart also set `a` (accepted only between 0.85 and 1.15). `{a,b}` is saved per file + track label in `subsync:<url>|<label>` and restored when the track loads;
 - online search, run automatically on open;
 - "Add file from computer" (also drag-and-drop; converted in the browser, never uploaded).
 
