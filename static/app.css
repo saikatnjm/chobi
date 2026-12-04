@@ -298,7 +298,12 @@ select.pill { padding-right: 10px; }
 .down-t { color: var(--accent); }
 .v-file { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; margin-top: 8px; align-items: center; }
 .v-name { font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
-.v-info { font-size: 13px; color: var(--muted); grid-row: 2; }
+.v-info { font-size: 13px; color: var(--muted); grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 4px; }
+.vsize { color: var(--text); font-weight: 600; margin: 0 2px; }
+.vfmt { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 6px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.vfmt.good { background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.vfmt.warn { background: color-mix(in srgb, #f5a524 18%, transparent); color: #d08a12; }
+.vfmt.bad { background: var(--accent-soft); color: var(--accent); }
 .v-acts { grid-row: 1 / 3; grid-column: 2; display: flex; gap: 2px; }
 @media (max-width: 760px) {
   .sheet { padding: 0; place-items: end stretch; }

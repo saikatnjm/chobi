@@ -293,7 +293,7 @@
       <div class="poster" style="--h:${g.hue}">
         <div class="ptype"><span class="pt-title">${esc(g.t)}</span>${g.y ? `<span class="pt-year">${g.y}</span>` : ''}</div>
         ${img}${q}${rank}${rate}
-        <span class="pplay" title="Play">${icon('play')}</span>
+        <span class="pplay">${icon('play')}</span>
         <span class="phover">${esc(hoverLine(g))}</span>
         ${D.hidx.watched.has(g.key) ? `<span class="pwatched" title="Watched">${icon('check')}</span>`
           : D.hidx.prog.has(g.key) ? `<span class="cprog"><i style="width:${D.hidx.prog.get(g.key)}%"></i></span>` : ''}
@@ -578,11 +578,37 @@
       <div class="v-file"><span class="spinner"></span></div>
     </li>`;
   }
+  /* What kind of copy is this? Read from the file and folder names:
+     source (BluRay, WEB-DL, WEBRip, HDTV, DVDRip, CAM…), video codec, extra audio. */
+  const SOURCES = [
+    [/\b(blu-?ray|bdrip|brrip|bdremux|remux)\b/i, 'BluRay', 'good'],
+    [/\bweb-?dl\b/i, 'WEB-DL', 'good'],
+    [/\bweb-?rip\b|\bweb\b/i, 'WEBRip', ''],
+    [/\bhdtv\b|\bdthrip\b|\bhdtvrip\b/i, 'HDTV', ''],
+    [/\bhdrip\b/i, 'HDRip', ''],
+    [/\bdvd-?rip\b|\bdvd\b/i, 'DVDRip', ''],
+    [/\b(hd-?cam|camrip|cam|hd-?ts|telesync|\bts\b|pre-?dvd|hdtc)\b/i, 'CAM (poor quality)', 'bad'],
+  ];
+  function formatBadges(name, v) {
+    const out = [];
+    const src = SOURCES.find(([re]) => re.test(name));
+    if (src) out.push([src[1], src[2]]);
+    if (/\b(x265|h\.?265|hevc)\b/i.test(name)) out.push(['HEVC', D.canHEVC ? '' : 'warn']);
+    else if (/\b(x264|h\.?264|avc)\b/i.test(name)) out.push(['x264', '']);
+    if (/10.?bit/i.test(name)) out.push(['10-bit', '']);
+    if (/dual[\s.-]?audio/i.test(name) || (v.tags || []).includes('Dual Audio')) out.push(['Dual Audio', '']);
+    else if (/multi[\s.-]?audio/i.test(name) || (v.tags || []).includes('Multi Audio')) out.push(['Multi Audio', '']);
+    if (/\b(dd|ddp|eac3|ac3|dts)[\s.+]?5\.?1\b|\b5\.1\b/i.test(name)) out.push(['5.1 sound', '']);
+    if (/\besub|\bsubs?\b|msubs/i.test(name)) out.push(['Subtitles inside', '']);
+    return out;
+  }
+
   function fillVersion(li, v, file, size, subs, g) {
     const url = D.origUrl(v.host, file);
     const folder = v.file ? file.replace(/[^/]+$/, '') : v.href;
+    const badges = formatBadges(`${D.dec(file)} ${D.dec(v.href)}`, v);
     li.querySelector('.v-file').innerHTML = `<div class="v-name" title="${esc(D.baseName(file))}">${esc(D.baseName(file))}</div>
-      <div class="v-info">${esc(D.fmtSize(size))}${subs ? ` · ${subs} subtitle${subs === 1 ? '' : 's'}` : ''}</div>
+      <div class="v-info">${badges.map(([t, c]) => `<span class="vfmt${c ? ' ' + c : ''}"${c === 'warn' ? ' title="This browser may not play HEVC: use VLC or another copy"' : ''}>${esc(t)}</span>`).join('')}<b class="vsize">${esc(D.fmtSize(size))}</b>${subs ? `<span class="vfmt">${subs} subtitle file${subs === 1 ? '' : 's'}</span>` : ''}</div>
       <div class="v-acts">
         <a class="act" href="${esc(D.watchHash(g.t + (g.y ? ` (${g.y})` : ''), [{ host: v.host, href: v.file ? file : v.href }], g.key))}" title="Play this copy" aria-label="Play this copy">${icon('play')}</a>
         <a class="act" href="${esc(D.m3uUrl(v.host, file, g.t))}" title="Open in VLC" aria-label="Open in VLC">${icon('vlc')}</a>
@@ -591,17 +617,6 @@
         <a class="act" href="#/b/${esc(v.host)}${esc(folder)}" title="Open folder" aria-label="Open folder">${icon('folder')}</a>
       </div>`;
   }
-  // The ▶ on a poster plays straight away (the rest of the card opens the details).
-  document.addEventListener('click', (e) => {
-    const p = e.target.closest('.pcard .pplay');
-    if (!p) return;
-    const href = p.closest('.pcard').getAttribute('href') || '';
-    const g = href.startsWith('#/movie/') && M.byKey.get(D.dec(href.slice(8)));
-    if (!g) return;
-    e.preventDefault();
-    location.hash = D.watchHash(g.t + (g.y ? ` (${g.y})` : ''), M.playOrder(g.versions), g.key);
-  });
-
   M.closeDetail = () => { sheet.hidden = true; sheet.innerHTML = ''; document.body.classList.remove('noscroll'); };
   sheet.addEventListener('click', (e) => {
     const t = e.target.closest('[data-close],[data-copy],[data-dl],[data-vlc],[data-mw]');
