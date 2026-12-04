@@ -123,10 +123,12 @@
   });
   // Show how many titles are in Watched next to the menu item.
   function syncNav() {
-    const a = $('[data-nav="watched"]');
-    if (!a) return;
     const n = D.history.filter(D.isDone).length;
-    a.innerHTML = `Watched${n ? ` <span class="nav-n">${n}</span>` : ''}`;
+    D.$$('[data-nav="watched"]').forEach((a) => {
+      const old = a.querySelector('.nav-n');
+      if (old) old.remove();
+      if (n) a.insertAdjacentHTML('beforeend', ` <span class="nav-n">${n}</span>`);
+    });
   }
 
   /* ---- Suggestions ---- */

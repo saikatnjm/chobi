@@ -25,7 +25,8 @@
     const links = S.links || [];
     S.app.innerHTML = `<div class="wrap page narrow">
       <div class="page-head"><div><h1 class="page-title">Sites</h1>
-        <p class="page-sub">Streaming websites you like, in one place. They open in a new tab.</p></div></div>
+        <p class="page-sub">Streaming websites you like, in one place. They open in a new tab.</p></div>
+        <a class="chip-btn" href="#/servers">${icon('server')}Servers</a></div>
       ${S.links === null ? '<div class="skel" style="height:160px"></div>' : `<div class="sites">${links.map((l) => `
         <div class="site">
           <a class="site-main" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">

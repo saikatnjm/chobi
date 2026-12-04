@@ -35,7 +35,19 @@ python3 server.py --bind 0.0.0.0
 
 It prints an address such as `http://192.168.1.107:8090/`; open that on your phone or smart TV browser. To keep it always on, run it on something that stays powered: an old laptop, a Raspberry Pi, or an Android phone with [Termux](https://termux.dev) (`pkg install python git`, then the same commands).
 
-`--bind 0.0.0.0` has no password, so only use it on your own home network.
+`--bind 0.0.0.0` has no password, so only use it on your own home network. (With Docker, `docker compose up -d` already listens on your Wi-Fi.)
+
+On a phone Chobi works like a streaming app: a tab bar at the bottom, the top bar slides away while you scroll, and the player goes full screen in landscape. Tap to show the controls, double-tap the left or right side to jump 10 seconds (keep tapping to jump more). In Chrome, use **⋮ → Add to Home screen** to get a Chobi icon.
+
+### From anywhere, as an installed app (Tailscale)
+
+[Tailscale](https://tailscale.com) (free for personal use) connects your phone to your PC privately, with nothing opened to the internet:
+
+1. Install Tailscale on the PC and on the phone, and sign in to the same account on both.
+2. On the PC: `sudo tailscale serve --bg 8090`. It prints an address like `https://your-pc.tail1234.ts.net` (turn on *HTTPS certificates* in the Tailscale admin page if it asks).
+3. Open that address on the phone, then **⋮ → Install app**: Chobi opens full screen with its own icon. The same address works at home and outside.
+
+Away from home, keep **Smooth playback** on (the default): the video then comes through your PC, because the BDIX servers only answer inside your ISP. Your home upload speed sets the limit, so 720p is the safe choice outside.
 
 ### Why not GitHub Pages?
 

@@ -22,6 +22,10 @@ Chobi (ছবি, "picture/movie" in Bangla) is a small local web app for the fr
 6. **Privacy.** Watch history stays in `cache/history.json` on this machine. The only internet requests are the anonymous Wikidata genre query (`genres.py`), the Wikidata per-year IMDb-id/Rotten-Tomatoes queries and IMDb's public `title.ratings.tsv.gz` dataset (`ratings.py`) and, when the user opens the subtitle panel, searches on OpenSubtitles.org, SubSource and BanglaSubtitle.com with the title/year/episode (OpenSubtitles also gets the file's hash) (`subs.py`). Don't add analytics or other third-party calls.
 7. **Paths:** h5ai expects rawurlencode-style paths. Always pass paths through `norm_path()` (server) and keep hrefs encoded end to end; decode only for display (`D.dec`).
 
+## Phones
+
+The owner watches on a phone too, and it must feel as smooth as a streaming app. At ≤ 760 px the top menu is replaced by a bottom tab bar (`.tabbar` in index.html: Movies, For you, Watched, Browse, More → Sites/Servers); the top bar has no blur there and slides away on scroll down (`main.js`); tapping the active tab scrolls to the top. On touch screens (`pointer: coarse`) the player shows big centre buttons (`.pl-mid`), a tap toggles the controls (never pauses), a double tap on either half seeks ±10 s (streaks add up), and opening the player goes full screen + landscape. Hover effects are switched off for `hover: none`. `manifest.webmanifest` + `icon-*.png` make it installable (needs HTTPS, e.g. `tailscale serve`). Test phone changes with the browser pane's mobile preset and synthetic `PointerEvent`s with `pointerType: 'touch'`.
+
 ## Layout
 
 ```

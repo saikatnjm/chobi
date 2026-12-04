@@ -36,6 +36,7 @@
 }
 
 * { box-sizing: border-box; }
+a, button, input, select { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); min-height: 100vh; display: flex; flex-direction: column; }
 body.noscroll { overflow: hidden; }
@@ -425,9 +426,27 @@ select.pill { padding-right: 10px; }
   .pl-subs { top: auto; height: 78%; width: 100%; border-left: 0; border-radius: 18px 18px 0 0; animation: up .22s ease; }
 }
 
+/* Phones/tablets: big centre controls, double-tap to seek, easy-to-grab seek bar */
+.pl-mid { display: none; }
+@media (pointer: coarse) {
+  .pl-mid { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; display: flex; align-items: center; gap: 44px; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .player.ui .pl-mid, .player.paused .pl-mid { opacity: 1; pointer-events: auto; }
+  .player.buffering .pl-mid { opacity: 0; pointer-events: none; }
+  .pl-mid .pl-btn { width: 56px; height: 56px; border-radius: 50%; background: rgb(0 0 0 / .45); }
+  .pl-mid .pl-btn svg { width: 28px; height: 28px; }
+  .pl-mid .pl-midplay { width: 74px; height: 74px; }
+  .pl-mid .pl-midplay svg { width: 38px; height: 38px; }
+  .pl-bigbtn { display: none; }
+  .pl-row [data-a="toggle"], .pl-row [data-a="rew"], .pl-row [data-a="fwd"] { display: none; }
+  .pl-seek { height: 34px; }
+  .pl-rail { height: 5px; }
+  .pl-knob { transform: scale(1); }
+  .pl-flash.l { left: 22%; } .pl-flash.r { left: 78%; }
+}
+
 @media (max-width: 600px) {
   .pl-btn { width: 40px; height: 40px; }
-  [data-a="rew"], [data-a="fwd"], [data-a="pip"], .pl-volr { display: none; }
+  .pl-row [data-a="rew"], .pl-row [data-a="fwd"], .pl-row [data-a="pip"], .pl-volr { display: none; }
   .pl-time { font-size: 12.5px; }
 }
 
@@ -562,6 +581,36 @@ select.pill { padding-right: 10px; }
 .srv-name svg { color: var(--muted); width: 18px; height: 18px; }
 .srv-meta { font-size: 13px; color: var(--muted); margin-top: 3px; }
 .srv-hosts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+
+.tabbar { display: none; }
+@media (max-width: 760px) {
+  /* Phones: bottom tab bar, solid (no blur: cheap to scroll), top bar hides while scrolling down */
+  .nav { display: none; }
+  .tabbar {
+    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    height: calc(58px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
+    background: var(--bg); border-top: 1px solid var(--line);
+  }
+  .tabbar a { flex: 1; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; color: var(--muted); }
+  .tabbar a svg { width: 23px; height: 23px; }
+  .tabbar a.on { color: var(--text); font-weight: 600; }
+  .tabbar a.on svg { color: var(--accent); }
+  .tabbar .nav-n { position: absolute; top: 5px; left: calc(50% + 6px); margin: 0; }
+  body { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
+  .foot { display: none; }
+  .topbar { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg); padding-top: env(safe-area-inset-top); height: calc(56px + env(safe-area-inset-top)); transition: transform .25s ease; will-change: transform; }
+  .topbar.hide { transform: translateY(-100%); }
+  .topbar-inner { justify-content: space-between; }
+  .searchbar { position: static; background: none; padding-top: 12px; }
+  .hero { padding-top: 22px; }
+  .rail { scroll-snap-type: x proximity; }
+  .toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
+}
+/* Touch screens: no sticky hover effects after a tap */
+@media (hover: none) {
+  .pcard:hover .poster, .card:hover, .cat:hover { transform: none; box-shadow: none; }
+  .pcard:active .poster { transform: scale(.97); transition: transform .12s; }
+}
 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 11px; font-size: 14px; transition: opacity .18s, transform .18s; z-index: 90; max-width: calc(100% - 32px); box-shadow: var(--shadow); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }

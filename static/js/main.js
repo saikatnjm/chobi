@@ -104,6 +104,22 @@
     }
   });
 
+  // Phones: hide the top bar while scrolling down, show it when scrolling up (like Netflix).
+  const phone = matchMedia('(max-width: 760px)');
+  const topbar = $('.topbar');
+  let lastY = 0;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    if (Math.abs(y - lastY) < 6) return; // ignore tiny jitters
+    topbar.classList.toggle('hide', phone.matches && y > lastY && y > 120);
+    lastY = y;
+  }, { passive: true });
+  // Tapping the tab you're already on scrolls back to the top.
+  document.addEventListener('click', (e) => {
+    const a = e.target.closest('.tabbar a');
+    if (a && a.classList.contains('on')) { e.preventDefault(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+  });
+
   D.loadPortal().then(() => D.loadStatus());
   D.loadHistory();
   D.loadGenres();

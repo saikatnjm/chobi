@@ -15,6 +15,11 @@
       <div class="pl-stage">
         <video playsinline preload="auto"></video>
         <div class="pl-center" aria-hidden="true"><span class="pl-bigbtn">${icon('play')}</span></div>
+        <div class="pl-mid">
+          <button type="button" class="pl-btn" data-a="rew" aria-label="Back 10 seconds">${icon('rew')}</button>
+          <button type="button" class="pl-btn pl-midplay" data-a="toggle" aria-label="Play or pause">${icon('play')}</button>
+          <button type="button" class="pl-btn" data-a="fwd" aria-label="Forward 10 seconds">${icon('fwd')}</button>
+        </div>
         <div class="pl-flash" aria-hidden="true"></div>
         <div class="pl-bufinfo" hidden></div>
         <div class="pl-msg" hidden></div>
@@ -65,10 +70,11 @@
     v.addEventListener('error', onError);
     v.addEventListener('ended', () => { showUi(true); upNext(); });
     v.addEventListener('pause', () => saveProgress());
-    v.addEventListener('click', () => toggle());
-    v.addEventListener('dblclick', () => fullscreen());
+    v.addEventListener('click', () => { if (lastPointer !== 'touch') toggle(); });
+    v.addEventListener('dblclick', () => { if (lastPointer !== 'touch') fullscreen(); });
 
     root.addEventListener('click', onClick);
+    setupTouch();
     root.addEventListener('mousemove', showUi);
     root.addEventListener('touchstart', showUi, { passive: true });
     $('.pl-volr', root).addEventListener('input', (e) => { v.volume = +e.target.value; v.muted = v.volume === 0; });
@@ -101,6 +107,7 @@
     if (st) { saveProgress(); clearInterval(st.nextTm); }
     stopBuffer();
     root.hidden = false;
+    if (coarse.matches && !document.fullscreenElement) fullscreen(true);
     document.body.classList.add('noscroll');
     const epi = D.episodeInfo(cands[0].href);
     if (epi && /\.[a-z0-9]{2,4}$/i.test(title)) title = `${epi.show} · ${epi.ep}`;
@@ -322,6 +329,7 @@
     v.querySelectorAll('track').forEach((t) => { if (t.src.startsWith('blob:')) URL.revokeObjectURL(t.src); t.remove(); });
     v.load(); // stops the download
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    if (screen.orientation && screen.orientation.unlock) try { screen.orientation.unlock(); } catch (e) { /* ignore */ }
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
     root.hidden = true;
     $('.pl-menu', root).hidden = true;
@@ -394,10 +402,55 @@
     el.innerHTML = `<div>Buffering · building a cushion${st.stalls > 1 ? ` (pause ${st.stalls})` : ''}</div>${speedHtml(true)}${st.streaming && st.cache ? `<div class="pl-bufrate">Downloaded ahead: ${esc(D.fmtSize(st.cache.ahead))}</div>` : ''}`;
   }
   function seekBy(s) { if (!isFinite(v.duration)) return; v.currentTime = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + s)); flashText((s > 0 ? '+' : '−') + Math.abs(s) + ' s'); showUi(); }
-  function fullscreen() {
+  function fullscreen(quiet) {
     const el = $('.pl-stage', root);
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else (el.requestFullscreen ? el.requestFullscreen() : Promise.reject()).catch(() => D.toast('Full screen is not available here'));
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+      if (screen.orientation && screen.orientation.unlock) try { screen.orientation.unlock(); } catch (e) { /* ignore */ }
+      return;
+    }
+    (el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : Promise.reject())
+      .then(() => { if (coarse.matches && screen.orientation && screen.orientation.lock) return screen.orientation.lock('landscape'); })
+      .catch(() => { if (!quiet && !document.fullscreenElement) D.toast('Full screen is not available here'); });
+  }
+
+  /* ---------------- Touch (phones/tablets) ----------------
+     Like the Netflix/YouTube apps: a tap shows or hides the controls (it doesn't pause),
+     a double tap on the left/right half jumps back/forward 10 s (keep tapping to add more),
+     and the big centre buttons play/pause and skip. */
+  const coarse = matchMedia('(pointer: coarse)');
+  let lastPointer = 'mouse';
+  function setupTouch() {
+    const stage = $('.pl-stage', root);
+    let tapTm = null, lastTap = 0, lastX = 0, streak = 0;
+    stage.addEventListener('pointerdown', (e) => { lastPointer = e.pointerType; }, { passive: true });
+    stage.addEventListener('pointerup', (e) => {
+      if (e.pointerType !== 'touch' || !st) return;
+      if (e.target.closest('.pl-top, .pl-bottom, .pl-mid button, .pl-menu, .pl-subs, .pl-msg button, .pl-msg a, .pl-bufinfo button')) return;
+      const now = Date.now(), x = e.clientX, half = stage.clientWidth / 2;
+      if (now - lastTap < 320 && (x < half) === (lastX < half)) {
+        clearTimeout(tapTm); tapTm = null;
+        streak = now - lastTap < 320 ? streak + 1 : 1;
+        const dir = x < half ? -1 : 1;
+        if (isFinite(v.duration)) v.currentTime = Math.max(0, Math.min(v.duration - 0.5, v.currentTime + dir * 10));
+        flashSide(dir, streak * 10);
+        lastTap = now; lastX = x;
+        return;
+      }
+      streak = 0; lastTap = now; lastX = x;
+      clearTimeout(tapTm);
+      tapTm = setTimeout(() => {
+        tapTm = null;
+        if (root.classList.contains('ui') && !v.paused) { root.classList.remove('ui'); clearTimeout(hideTm); } else showUi();
+      }, 260);
+    });
+  }
+  function flashSide(dir, secs) {
+    const f = $('.pl-flash', root);
+    f.className = 'pl-flash ' + (dir < 0 ? 'l' : 'r');
+    f.innerHTML = `<b>${dir < 0 ? '−' : '+'}${secs} s</b>`;
+    void f.offsetWidth;
+    f.classList.add('go');
   }
   async function pip() {
     try {
@@ -426,11 +479,13 @@
   }
   function flash(name) {
     const f = $('.pl-flash', root);
-    f.innerHTML = icon(name); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+    f.className = 'pl-flash';
+    f.innerHTML = icon(name); void f.offsetWidth; f.classList.add('go');
   }
   function flashText(t) {
     const f = $('.pl-flash', root);
-    f.innerHTML = `<b>${esc(t)}</b>`; f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+    f.className = 'pl-flash';
+    f.innerHTML = `<b>${esc(t)}</b>`; void f.offsetWidth; f.classList.add('go');
   }
 
   function showUi(sticky) {
@@ -442,7 +497,7 @@
 
   function syncPlay() {
     const paused = v.paused;
-    $('[data-a="toggle"]', root).innerHTML = icon(paused ? 'play' : 'pause');
+    root.querySelectorAll('[data-a="toggle"]').forEach((b) => { b.innerHTML = icon(paused ? 'play' : 'pause'); });
     root.classList.toggle('paused', paused);
     if (paused) showUi(true); else showUi();
   }

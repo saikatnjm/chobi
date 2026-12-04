@@ -802,7 +802,8 @@ def build_asset(name):
 class Handler(SimpleHTTPRequestHandler):
     server_version = "Chobi/2.0"
     protocol_version = "HTTP/1.1"  # keep-alive: fewer round trips
-    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript", ".vtt": "text/vtt"}
+    extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript", ".vtt": "text/vtt",
+                      ".webmanifest": "application/manifest+json"}
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(STATIC), **kw)
