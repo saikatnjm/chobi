@@ -3,10 +3,10 @@
    app.js minifier strips leading spaces from every line. */
 (() => {
   'use strict';
-  // `portfolio` is empty until there is one; the GitHub page stands in for it.
+  // `portfolio` is shown when set; the GitHub page stands in if it is ever emptied.
   const AUTHOR = {
     name: 'Saikat',
-    portfolio: '',
+    portfolio: 'https://saikatroy.netlify.app/',
     github: 'https://github.com/saikatnjm',
     coffee: 'https://buymeacoffee.com/njmsaikat',
   };
