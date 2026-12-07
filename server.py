@@ -515,6 +515,54 @@ def delete_history_item(hid):
         _write_history([h for h in read_history() if h.get("id") != hid])
 
 
+# My list ("Watch later" / favourites): movies and series folders you saved, newest first.
+MYLIST_FILE = DATA / "cache" / "mylist.json"
+MYLIST_LOCK = threading.Lock()
+MYLIST_MAX = 1000
+
+
+def read_mylist():
+    try:
+        items = json.loads(MYLIST_FILE.read_text())
+        return items if isinstance(items, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _write_mylist(items):
+    MYLIST_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = MYLIST_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items[:MYLIST_MAX], ensure_ascii=False))
+    tmp.replace(MYLIST_FILE)
+
+
+def add_mylist_item(item):
+    """item: {id, kind: 'movie'|'folder', title, key?, y?, host?, href?, poster?}. Re-adding moves it to the top."""
+    if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"] or len(item["id"]) > 600:
+        raise ValueError("Missing id")
+    if item.get("kind") not in ("movie", "folder"):
+        raise ValueError("Unknown kind")
+    out = {"id": item["id"], "kind": item["kind"], "title": str(item.get("title") or "")[:200]}
+    for k in ("key", "host", "href"):
+        if isinstance(item.get(k), str) and item[k]:
+            out[k] = item[k][:600]
+    if isinstance(item.get("y"), int):
+        out["y"] = item["y"]
+    p = item.get("poster")
+    if isinstance(p, dict) and isinstance(p.get("host"), str) and isinstance(p.get("href"), str):
+        out["poster"] = {"host": p["host"][:40], "href": p["href"][:600]}
+    out["at"] = int(time.time() * 1000)
+    with MYLIST_LOCK:
+        items = [i for i in read_mylist() if i.get("id") != out["id"]]
+        items.insert(0, out)
+        _write_mylist(items)
+
+
+def delete_mylist_item(mid):
+    with MYLIST_LOCK:
+        _write_mylist([i for i in read_mylist() if i.get("id") != mid])
+
+
 # ------------------------------------------------------------- posters & playback
 POSTER_LOCK = threading.Lock()
 POSTER_SEM = threading.Semaphore(6)
@@ -772,7 +820,7 @@ def after_sources_change():
 # ------------------------------------------------------------------------ HTTP
 STATIC_CACHE = {}  # path -> (mtime, etag, raw, gz)
 # The browser loads one minified bundle; edit the files in static/js and reload.
-JS_ORDER = ["core", "movies", "player", "browse", "servers", "foryou", "sites", "main", "signature"]
+JS_ORDER = ["core", "movies", "player", "browse", "servers", "foryou", "mylist", "sites", "main", "signature"]
 
 
 def minify_js(src):
@@ -1062,6 +1110,8 @@ class Handler(SimpleHTTPRequestHandler):
                                        {"Cache-Control": "max-age=86400"})
             if route == "history":
                 return self.send_json(200, {"items": read_history()})
+            if route == "mylist":
+                return self.send_json(200, {"items": read_mylist()})
             if route == "links":
                 return self.send_json(200, {"links": read_links()})
             if route == "movies/status":
@@ -1132,6 +1182,9 @@ class Handler(SimpleHTTPRequestHandler):
             if route == "/api/history":
                 save_history_item(self.read_json())
                 return self.send_json(200, {"ok": True})
+            if route == "/api/mylist":
+                add_mylist_item(self.read_json())
+                return self.send_json(200, {"ok": True})
             if route == "/api/links":
                 add_link(self.read_json())
                 return self.send_json(200, {"links": read_links()})
@@ -1149,6 +1202,9 @@ class Handler(SimpleHTTPRequestHandler):
         qid = urllib.parse.parse_qs(parsed.query).get("id", [""])[0]
         if parsed.path == "/api/history":
             delete_history_item(qid)
+            return self.send_json(200, {"ok": True})
+        if parsed.path == "/api/mylist":
+            delete_mylist_item(qid)
             return self.send_json(200, {"ok": True})
         if parsed.path == "/api/links":
             remove_link(urllib.parse.parse_qs(parsed.query).get("url", [""])[0])

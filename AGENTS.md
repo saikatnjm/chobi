@@ -24,7 +24,7 @@ Chobi (ছবি, "picture/movie" in Bangla) is a small local web app for the fr
 
 ## Phones
 
-The owner watches on a phone too, and it must feel as smooth as a streaming app. At ≤ 760 px the top menu is replaced by a bottom tab bar (`.tabbar` in index.html: Movies, For you, Watched, Browse, More → Sites/Servers); the top bar has no blur there and slides away on scroll down (`main.js`); tapping the active tab scrolls to the top. On touch screens (`pointer: coarse`) the player shows big centre buttons (`.pl-mid`), a tap toggles the controls (never pauses), a double tap on either half seeks ±10 s (streaks add up), and opening the player goes full screen + landscape. Hover effects are switched off for `hover: none`. `manifest.webmanifest` + `icon-*.png` make it installable (needs HTTPS, e.g. `tailscale serve`). Test phone changes with the browser pane's mobile preset and synthetic `PointerEvent`s with `pointerType: 'touch'`.
+The owner watches on a phone too, and it must feel as smooth as a streaming app. At ≤ 760 px the top menu is replaced by a bottom tab bar (`.tabbar` in index.html: Movies, For you, My list, Watched, Browse, More → Sites/Servers); the top bar has no blur there and slides away on scroll down (`main.js`); tapping the active tab scrolls to the top. On touch screens (`pointer: coarse`) the player shows big centre buttons (`.pl-mid`), a tap toggles the controls (never pauses), a double tap on either half seeks ±10 s (streaks add up), and opening the player goes full screen + landscape. Hover effects are switched off for `hover: none`. `manifest.webmanifest` + `icon-*.png` make it installable (needs HTTPS, e.g. `tailscale serve`). Test phone changes with the browser pane's mobile preset and synthetic `PointerEvent`s with `pointerType: 'touch'`.
 
 ## Layout
 
@@ -45,13 +45,14 @@ static/
     core.js      Shared helpers on window.CHOBI: api(), store, norm(), history, genres, episodeInfo()
     movies.js    Movies page: search, filters, Netflix-style rows, poster grid, detail sheet
     foryou.js    For you: Continue watching + genre-weighted suggestions
+    mylist.js    My list page (#/mylist), its For you row, and every + / ✓ My list button
     player.js    Video player: controls, subtitles (server + your own file), audio, fallback, resume, next episode
     browse.js    Browse any folder on any server (TV series, games, software)
     servers.js   Add/remove servers, rebuild index
     sites.js     Sites page: bookmarks to streaming websites (open in a new tab; paste a whole list at once)
     main.js      Hash router, theme, global shortcuts
     signature.js The maker's signature in the browser console (loaded last; console only)
-cache/           Generated: movies.json, genres.json, history.json, thumbs/, subs/, stream/ (safe to delete)
+cache/           Generated: movies.json, genres.json, history.json, mylist.json, thumbs/, subs/, stream/ (safe to delete)
 Dockerfile       python:3.13-alpine + Pillow; runs as uid 1000, data in the /data volume (CHOBI_DATA)
 compose.yaml     `docker compose up -d` → port 8090, named volume chobi-data, restart unless-stopped
 tests/           python3 -m unittest discover -s tests
@@ -83,6 +84,8 @@ tests/           python3 -m unittest discover -s tests
 **Smart buffering (`player.js`):** Chrome only reports ~3 s of `buffered` video for these MKV files and resumes a stalled video the moment a few frames arrive, so a slow server makes it stutter. Starting is immediate (`preload="auto"`). After a real stall (not a seek) the player pauses until `readyState` is 4 *and* a cushion of 2 s × stall count (max 12 s) has passed, then resumes. It shows the measured server speed next to the file's bitrate (size × 8 / duration) and offers a smaller copy when the server can't keep up; the same hint appears at start when the speed probe is already too slow. Don't base logic on `video.buffered` seconds (useless here), and don't pre-buffer while paused (Chrome barely fetches while paused).
 
 **Watched:** `D.isDone(h)` = marked `done`, or into the credits (last 5 min / 7 % of anything over 10 min). The player sends `done` with every save; the detail sheet's "Mark as watched" saves a `key:<groupKey>` entry. The server keeps the 60 newest in-progress entries and up to 2000 watched ones. Continue watching shows in-progress items (one card per show) and finished episodes with an "Up next"; Watched has its own menu item and page (`#/watched`, `D.watched` in foryou.js, with a count badge and a search box) plus a row right under Continue watching on For you; posters show a ✓ (watched) or a progress bar (`D.hidx`).
+
+**My list (watch later / favourites):** `cache/mylist.json` on the server (so the phone and the PC share it), newest first, max 1000. Items are movies (`id: key:<groupKey>`) or Browse folders such as a TV series (`id: f:<host>|<href>`), with title, year and poster folder so a card can be drawn even before the index loads. Buttons: the detail sheet ("My list" / "In My list"), the Browse folder bar, and a round +/✓ on posters (hover only; always visible on the My list page and row). Any element with `data-mylist="<id>"` is handled by one capture-phase click listener in `mylist.js` (it stops the poster link); `D.syncListBtns()` fixes buttons in cached HTML (Movies rows are cached), and `chobi:mylist` fires on every change.
 
 **Subtitles:** the CC button opens the subtitle panel (`player.js renderSubs`). It holds:
 - the loaded tracks, with sync tools for the showing track. Every cue keeps its original time (`_s0`/`_e0`); `layoutCues(t)` shows it at `a·original + b − st.cueOffset` (`t._a` = speed, `t._b` = delay, cueOffset = the audio-mode clock). ±0.1/±1 s buttons and the G/H keys change `b`; tapping a line in the "lines around now" list (`linesHtml`, built in movie time and sorted by `_s0`, because the browser re-sorts cues by shown time) sets `b` so that line starts now, and two taps ≥60 s apart also set `a` (accepted only between 0.85 and 1.15). `{a,b}` is saved per file + track label in `subsync:<url>|<label>` and restored when the track loads;
@@ -125,6 +128,7 @@ Results whose name matches the video's release name are marked "Made for this fi
 | `/api/probe?host&href[&t]` | Duration, video codec, audio tracks (`i`, `lang`, `codec`, `ok`); with `t`, `start` = the keyframe ffmpeg will start from |
 | `/api/remux?host&href&audio&t` | Audio mode stream (video/mp4, no Range); a seek = a new request |
 | `/api/history` · POST · DELETE `?id=` | Continue watching + Watched (`done`) |
+| `/api/mylist` · POST · DELETE `?id=` | My list (watch later); POST again moves an item to the top |
 | `/api/links` · POST · DELETE `?url=` | Sites page bookmarks |
 | `/api/sources` · POST · DELETE `?id=` · `/api/detect?url=` | Manage servers |
 

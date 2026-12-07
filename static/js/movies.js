@@ -295,6 +295,7 @@
         ${img}${q}${rank}${rate}
         <span class="pplay">${icon('play')}</span>
         <span class="phover">${esc(hoverLine(g))}</span>
+        <button type="button" class="plist${D.inList('key:' + g.key) ? ' on' : ''}" data-mylist="key:${esc(g.key)}" aria-label="My list" title="${D.inList('key:' + g.key) ? 'In My list (click to remove)' : 'Save to My list'}">${icon(D.inList('key:' + g.key) ? 'check' : 'plus')}</button>
         ${D.hidx.watched.has(g.key) ? `<span class="pwatched" title="Watched">${icon('check')}</span>`
           : D.hidx.prog.has(g.key) ? `<span class="cprog"><i style="width:${D.hidx.prog.get(g.key)}%"></i></span>` : ''}
       </div>
@@ -536,6 +537,7 @@
             <a class="btn primary" href="${esc(D.watchHash(g.t + (g.y ? ` (${g.y})` : ''), order, g.key))}">${icon('play')}Play</a>
             <button type="button" class="btn" data-dl disabled>${icon('download')}Download</button>
             <button type="button" class="btn ghost" data-vlc disabled title="Opens a small playlist file in VLC or another player">${icon('vlc')}Open in VLC</button>
+            ${D.listBtnHtml('key:' + g.key)}
             <button type="button" class="btn ghost${D.hidx.watched.has(g.key) ? ' on' : ''}" data-mw="${esc(g.key)}">${icon('check')}${D.hidx.watched.has(g.key) ? 'Watched' : 'Mark as watched'}</button>
           </div>
           <p class="hint">Play uses the first copy that responds and moves on to the next if a server is down or the format won't play in the browser.</p>

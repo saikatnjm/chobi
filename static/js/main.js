@@ -7,6 +7,7 @@
             #/servers          add / manage servers
             #/foryou           continue watching + suggestions
             #/watched          everything you've finished
+            #/mylist           saved to watch later (My list)
             #/sites            bookmarks to streaming websites */
 (() => {
   'use strict';
@@ -35,18 +36,20 @@
     if (h === '#/servers') return { page: 'servers' };
     if (h === '#/foryou') return { page: 'foryou' };
     if (h === '#/watched') return { page: 'watched' };
+    if (h === '#/mylist') return { page: 'mylist' };
     if (h === '#/sites') return { page: 'sites' };
     return { page: 'movies' };
   }
 
   function showPage(name, route) {
-    const mod = { movies: D.movies, browse: D.browse, servers: D.servers, foryou: D.foryou, watched: D.watched, sites: D.sites }[name];
+    const mod = { movies: D.movies, browse: D.browse, servers: D.servers, foryou: D.foryou, watched: D.watched, mylist: D.mylistPage, sites: D.sites }[name];
     const key = name + (route ? `|${route.host}|${route.href}` : '');
     if (page && page.key === key) return;
     if (page && page.mod.unmount) page.mod.unmount();
     page = { name, mod, key };
     $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name));
     mod.mount(app, route);
+    D.syncListBtns(app); // cached poster rows may show an old My list state
   }
 
   function onRoute() {
@@ -122,6 +125,7 @@
 
   D.loadPortal().then(() => D.loadStatus());
   D.loadHistory();
+  D.loadMyList();
   D.loadGenres();
   D.loadRatings();
   onRoute();

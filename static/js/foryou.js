@@ -181,7 +181,7 @@
         <div class="gchips" role="group" aria-label="Genres you like">${Object.keys(DEFAULT_W).map((g) =>
           `<button type="button" class="pill pill-btn${w[g] ? ' on' : ''}" data-gw="${esc(g)}" title="Click to change">${esc(g)} <span class="n">${LEVEL[w[g] || 0]}</span></button>`).join('')}</div>
       </div>
-      <div class="rows">${F.continueRowHtml() || `<div class="wrap"><p class="muted cempty">${icon('clock')} Movies and episodes you start will appear here, with the episode and the minute you stopped at.</p></div>`}${watchedHtml()}`;
+      <div class="rows">${F.continueRowHtml() || `<div class="wrap"><p class="muted cempty">${icon('clock')} Movies and episodes you start will appear here, with the episode and the minute you stopped at.</p></div>`}${D.mylistPage.rowHtml()}${watchedHtml()}`;
     if (!D.movies.groups.length || !D.genres) {
       html += `<div class="wrap"><p class="muted"><span class="spinner"></span> ${D.genres ? 'Loading the movie library…' : 'Getting genre information (first time only, about 1 minute)…'}</p></div>`;
     } else if (sug) {
@@ -203,7 +203,7 @@
     if (!D.genres) D.loadGenres();
   };
   F.unmount = () => { F.app = null; };
-  ['chobi:genres', 'chobi:history', 'chobi:movies', 'chobi:ratings'].forEach((ev) => document.addEventListener(ev, () => {
+  ['chobi:genres', 'chobi:history', 'chobi:movies', 'chobi:ratings', 'chobi:mylist'].forEach((ev) => document.addEventListener(ev, () => {
     if (F.app) render();
     if (W.app) renderWatched();
     if (ev === 'chobi:history') syncNav();

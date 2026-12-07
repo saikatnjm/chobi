@@ -190,6 +190,38 @@
       D.history.filter((h) => h.key === g.key && D.isDone(h)).forEach((h) => D.deleteHistory(h.id));
     }
   };
+  /* My list ("Watch later" / favourites), stored by the local server so every device sees the same list.
+     Items: {id, kind: 'movie'|'folder', title, key?, y?, host?, href?, poster?, at}. */
+  D.mylist = [];
+  D.listIds = new Set();
+  const listChanged = () => { D.listIds = new Set(D.mylist.map((i) => i.id)); document.dispatchEvent(new CustomEvent('chobi:mylist')); };
+  D.loadMyList = async () => {
+    try { D.mylist = (await D.api('mylist')).items || []; } catch (e) { /* ignore */ }
+    listChanged();
+    return D.mylist;
+  };
+  D.listItemForMovie = (g) => ({ id: 'key:' + g.key, kind: 'movie', key: g.key, title: g.t, y: g.y || undefined, poster: g.poster ? { host: g.poster.host, href: g.poster.href } : undefined });
+  D.listItemForFolder = (host, href, title) => ({ id: `f:${host}|${href}`, kind: 'folder', host, href, title, poster: { host, href } });
+  D.inList = (id) => D.listIds.has(id);
+  // Add or remove; returns true when it is now in the list.
+  D.toggleList = (item) => {
+    const on = !D.inList(item.id);
+    if (on) {
+      D.mylist.unshift({ ...item, at: Date.now() });
+      D.api('mylist', null, { method: 'POST', body: item }).catch(() => D.toast("Couldn't save My list"));
+    } else {
+      D.mylist = D.mylist.filter((i) => i.id !== item.id);
+      D.api('mylist', { id: item.id }, { method: 'DELETE' }).catch(() => {});
+    }
+    listChanged();
+    D.toast(on ? `Added to My list: ${item.title}` : 'Removed from My list');
+    return on;
+  };
+  D.listBtnHtml = (id, cls = 'btn ghost') => {
+    const on = D.inList(id);
+    return `<button type="button" class="${cls}${on ? ' on' : ''}" data-mylist="${D.esc(id)}" aria-pressed="${on}" title="${on ? 'Remove from My list' : 'Save to watch later'}">${D.icon(on ? 'check' : 'plus')}${on ? 'In My list' : 'My list'}</button>`;
+  };
+
   /* "Show/Season 1/Show.S01E05.mkv" -> {show, ep: 'S01E05'} */
   D.episodeInfo = (href) => {
     const name = D.baseName(href);

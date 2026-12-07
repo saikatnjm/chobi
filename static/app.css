@@ -209,6 +209,14 @@ select.pill { padding-right: 10px; }
 @media (hover: none) { .cdel { opacity: .85; } }
 
 /* Watched tick on posters; buffering info in the player */
+/* My list: + / ✓ on a poster (on hover; always on the My list page and its row) */
+.plist { position: absolute; top: 6px; left: 6px; z-index: 3; width: 30px; height: 30px; border-radius: 50%; border: 1.5px solid rgb(255 255 255 / .7); display: grid; place-items: center; background: rgb(10 10 12 / .72); color: #fff; cursor: pointer; opacity: 0; transition: opacity .15s, background .15s; padding: 0; }
+.plist svg { width: 16px; height: 16px; }
+.plist.on { background: var(--ok); border-color: var(--ok); }
+.pcard:hover .plist, .plist:focus-visible, .mylist-grid .plist, .mylist-rail .plist { opacity: 1; }
+.pcard:hover .prank, .mylist-grid .prank, .mylist-rail .prank { opacity: 0; }
+.chip-btn.on { border-color: var(--ok); color: var(--ok); }
+@media (hover: none) { .plist { display: none; } .mylist-grid .plist, .mylist-rail .plist { display: grid; } }
 .pwatched { position: absolute; left: 8px; bottom: 8px; z-index: 2; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--ok); color: #fff; }
 .pwatched svg { width: 16px; height: 16px; }
 .pcard .cprog { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgb(255 255 255 / .25); z-index: 2; }

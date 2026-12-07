@@ -223,7 +223,7 @@
     const parent = href === '/' ? null : href.replace(/[^/]+\/$/, '');
     let html = `<div class="wrap page"><div class="page-head"><div style="min-width:0">${crumbsHtml(host, href)}<h1 class="page-title">${esc(title)}</h1>
       ${cat && cat.href !== href ? `<div class="page-sub">in ${esc(cat.name)}</div>` : ''}</div>
-      ${parent ? `<div class="bar"><a class="chip-btn" href="${esc(routeHash(host, parent))}">${icon('up')}Up</a><a class="chip-btn" href="${esc(D.origUrl(host, href))}" target="_blank" rel="noopener">${icon('external')}Original</a></div>` : ''}</div>`;
+      ${parent ? `<div class="bar">${D.listBtnHtml(`f:${host}|${href}`, 'chip-btn').replace('<button', `<button data-host="${esc(host)}" data-href="${esc(href)}" data-title="${esc(title)}"`)}<a class="chip-btn" href="${esc(routeHash(host, parent))}">${icon('up')}Up</a><a class="chip-btn" href="${esc(D.origUrl(host, href))}" target="_blank" rel="noopener">${icon('external')}Original</a></div>` : ''}</div>`;
     const kind = D.portal && D.portal.hosts[host] ? D.portal.hosts[host].kind : 'h5ai';
     const searchLabel = kind === 'h5ai' ? 'Search all' : 'Filter';
     if (B.search) {
