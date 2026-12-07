@@ -772,7 +772,7 @@ def after_sources_change():
 # ------------------------------------------------------------------------ HTTP
 STATIC_CACHE = {}  # path -> (mtime, etag, raw, gz)
 # The browser loads one minified bundle; edit the files in static/js and reload.
-JS_ORDER = ["core", "movies", "player", "browse", "servers", "foryou", "sites", "main"]
+JS_ORDER = ["core", "movies", "player", "browse", "servers", "foryou", "sites", "main", "signature"]
 
 
 def minify_js(src):

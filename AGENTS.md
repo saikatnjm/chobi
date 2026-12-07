@@ -49,7 +49,8 @@ static/
     browse.js    Browse any folder on any server (TV series, games, software)
     servers.js   Add/remove servers, rebuild index
     sites.js     Sites page: bookmarks to streaming websites (open in a new tab; paste a whole list at once)
-    main.js      Hash router, theme, global shortcuts (loaded last)
+    main.js      Hash router, theme, global shortcuts
+    signature.js The maker's signature in the browser console (loaded last; console only)
 cache/           Generated: movies.json, genres.json, history.json, thumbs/, subs/, stream/ (safe to delete)
 Dockerfile       python:3.13-alpine + Pillow; runs as uid 1000, data in the /data volume (CHOBI_DATA)
 compose.yaml     `docker compose up -d` → port 8090, named volume chobi-data, restart unless-stopped

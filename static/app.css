@@ -654,4 +654,6 @@ select.pill { padding-right: 10px; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 11px; font-size: 14px; transition: opacity .18s, transform .18s; z-index: 90; max-width: calc(100% - 32px); box-shadow: var(--shadow); }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .foot { color: var(--muted); font-size: 12.5px; padding: 22px 0 26px; border-top: 1px solid var(--line); margin-top: 32px; }
+.foot a { text-decoration: underline; text-underline-offset: 2px; }
+.foot a:hover { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
