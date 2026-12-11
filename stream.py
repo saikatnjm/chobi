@@ -69,7 +69,9 @@ class Stream:
     def __init__(self, url):
         self.url = url
         self.key = hashlib.sha1(url.encode()).hexdigest()[:20]
-        self.path = DIR / f"{self.key}.part"
+        # One file per Stream: a new Stream for the same URL (the old one failed while a request was still
+        # reading it) must not truncate the file under that reader.
+        self.path = DIR / f"{self.key}-{os.urandom(3).hex()}.part"
         self.cv = threading.Condition()
         self.ranges = []        # sorted, merged [start, end) byte ranges that are on disk
         self.target = 0         # where the latest blocked/active reader is
@@ -206,6 +208,10 @@ class Stream:
                     return
                 f.seek(pos)
                 f.write(data)
+                # Readers use their own file handle: the bytes must reach the OS before the range is marked
+                # as on disk. A small piece (the end of the file, or a short network read) otherwise sat in
+                # Python's 8 KB write buffer and readers got zeros from the sparse file (a broken picture).
+                f.flush()
                 now = time.time()
                 with self.cv:
                     self._add(pos, pos + len(data))
