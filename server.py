@@ -974,7 +974,12 @@ class Handler(SimpleHTTPRequestHandler):
             raise ValueError("t is past the end of the video")
         if self.command == "HEAD":
             return self.send_bytes(200, b"", "video/mp4", {"Cache-Control": "no-store"})
-        job = remux.Job(remux.build_cmd(url, audio, t, (info.get("video") or {}).get("codec"), remux.FFMPEG))
+        try:
+            kf = remux.keyframe_before(url, t) if t > 0 else 0.0
+        except remux.RemuxError:
+            kf = t
+        first_pts = remux.audio_first_pts(info, audio, t, kf)
+        job = remux.Job(remux.build_cmd(url, audio, t, (info.get("video") or {}).get("codec"), remux.FFMPEG, first_pts))
         try:
             chunk = job.read()
             if not chunk:  # headers only after ffmpeg produced something, so failures can still be JSON

@@ -17,8 +17,9 @@ PROBE = {
         {"index": 0, "codec_name": "mjpeg", "codec_type": "video", "width": 600, "height": 900,
          "disposition": {"default": 0, "attached_pic": 1}, "tags": {"filename": "cover.jpg"}},
         {"index": 1, "codec_name": "h264", "codec_type": "video", "width": 1280, "height": 528,
+         "has_b_frames": 2, "avg_frame_rate": "24000/1001", "r_frame_rate": "24000/1001",
          "disposition": {"default": 1, "attached_pic": 0}, "tags": {}},
-        {"index": 2, "codec_name": "ac3", "codec_type": "audio", "channels": 6,
+        {"index": 2, "codec_name": "ac3", "codec_type": "audio", "channels": 6, "sample_rate": "48000",
          "disposition": {"default": 1}, "tags": {"language": "hin", "title": "Hindi DD 5.1"}},
         {"index": 3, "codec_name": "subrip", "codec_type": "subtitle", "disposition": {"default": 0},
          "tags": {"language": "eng"}},
@@ -37,10 +38,12 @@ class ProbeTest(unittest.TestCase):
         res = remux.parse_probe(PROBE)
         self.assertEqual(res["duration"], 10227.5)
         self.assertIsInstance(res["duration"], float)
-        self.assertEqual(res["video"], {"codec": "h264", "width": 1280, "height": 528})  # cover art skipped
+        self.assertEqual(res["video"], {"codec": "h264", "width": 1280, "height": 528,
+                                        "delay": 0.0834})  # cover art skipped; 2 B-frames at 23.976 fps
         self.assertEqual([a["i"] for a in res["audio"]], [0, 1, 2])  # index among audio streams only
         self.assertEqual(res["audio"][0], {"i": 0, "codec": "ac3", "lang": "hin", "title": "Hindi DD 5.1",
-                                           "channels": 6, "default": True, "ok": False})
+                                           "channels": 6, "default": True, "ok": False,
+                                           "rate": 48000})
         self.assertEqual(res["audio"][1]["lang"], "eng")  # tag names are case-insensitive
         self.assertEqual([a["ok"] for a in res["audio"]], [False, True, False])
         self.assertIn("available", res)
@@ -58,7 +61,7 @@ class ProbeTest(unittest.TestCase):
         self.assertIsNone(res["duration"])
         self.assertIsNone(res["video"])
         self.assertEqual(res["audio"][0], {"i": 0, "codec": "aac", "lang": "", "title": "", "channels": 0,
-                                           "default": False, "ok": True})
+                                           "default": False, "ok": True, "rate": 0})
 
     def test_keyframes(self):
         csv = "597.333000,K__\n598.000000,___\n599.750000,K__\n600.100000,___\n603.583000,K__\n"
@@ -96,6 +99,26 @@ class CommandTest(unittest.TestCase):
                      ["-movflags", "frag_keyframe+empty_moov+default_base_moof"], ["-nostdin"]):
             i = cmd.index(pair[0])
             self.assertEqual(cmd[i:i + len(pair)], pair)
+
+    def test_audio_on_video_clock(self):
+        info = remux.parse_probe(PROBE)
+        # From the start: pad the audio back to the video's first decode time (-0.0834 s), minus AAC priming.
+        self.assertEqual(remux.audio_first_pts(info, 0, 0, 0), round(-0.0834 * 48000) + 1024)
+        # After a seek to 1800 that starts at the keyframe 1793.917: 6.083 s + the delay earlier.
+        self.assertEqual(remux.audio_first_pts(info, 0, 1800, 1793.917), round((1793.917 - 1800 - 0.0834) * 48000) + 1024)
+        self.assertIsNone(remux.audio_first_pts(info, 1, 0, 0))  # sample rate unknown: no padding
+        cmd = remux.build_cmd(URL, 0, 1800, "h264", "ffmpeg", -292000)
+        self.assertEqual(cmd[cmd.index("-af") + 1], "aresample=async=1:first_pts=-292000")
+        self.assertLess(cmd.index("-af"), cmd.index("-c:a"))
+        # The audio must start at the keyframe like the copied video, not exactly at t (that left a gap).
+        self.assertLess(cmd.index("-noaccurate_seek"), cmd.index("-ss"))
+        self.assertNotIn("-af", remux.build_cmd(URL, 0, 0, "h264", "ffmpeg"))
+
+    def test_reorder_delay(self):
+        for s, want in [({"has_b_frames": 0, "avg_frame_rate": "25/1"}, 0.0),
+                        ({"has_b_frames": 3, "avg_frame_rate": "0/0", "r_frame_rate": "30/1"}, 0.1),
+                        ({"has_b_frames": 2}, 0.0), ({"avg_frame_rate": "N/A"}, 0.0)]:
+            self.assertEqual(remux._reorder_delay(s), want, s)
 
     def test_hevc_audio_and_start(self):
         cmd = remux.build_cmd(URL, 1, 600.5, "hevc", "/usr/bin/ffmpeg")
