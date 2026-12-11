@@ -30,7 +30,7 @@
         <div class="pl-bottom">
           <div class="pl-seek" role="slider" aria-label="Seek" tabindex="0">
             <div class="pl-rail"><div class="pl-buf"></div><div class="pl-played"></div><div class="pl-hover"></div></div>
-            <div class="pl-knob"></div><div class="pl-tip"></div>
+            <div class="pl-knob"></div><div class="pl-thumb"><img alt=""></div><div class="pl-tip"></div>
           </div>
           <div class="pl-row">
             <button type="button" class="pl-btn" data-a="toggle" aria-label="Play (k)" title="Play (k)">${icon('play')}</button>
@@ -708,7 +708,7 @@
     root.classList.add('ui');
     clearTimeout(hideTm);
     if (sticky === true) return;
-    hideTm = setTimeout(() => { if (v && !v.paused && $('.pl-menu', root).hidden && $('.pl-subs', root).hidden) root.classList.remove('ui'); }, 2600);
+    hideTm = setTimeout(() => { if (v && !v.paused && $('.pl-menu', root).hidden && $('.pl-subs', root).hidden && !root.querySelector('.pl-bottom:hover, .pl-seek.drag')) root.classList.remove('ui'); }, 2600); // not while the pointer rests on the controls (seek preview)
   }
 
   function syncPlay() {
@@ -788,6 +788,7 @@
       $('.pl-hover', root).style.width = p * 100 + '%';
       tip.textContent = D.fmtTime(p * (DUR() || 0));
       tip.style.left = p * 100 + '%';
+      thumbAt(p, bar);
       if (drag && isFinite(DUR())) {
         if (st && st.remux) { // audio mode: move the bar now, restart the stream when the finger/mouse lets go
           st.dragTo = p * DUR();
@@ -798,13 +799,14 @@
       }
     };
     bar.addEventListener('mousemove', move);
-    bar.addEventListener('mousedown', (e) => { drag = true; move(e); });
-    bar.addEventListener('touchstart', (e) => { drag = true; move(e); }, { passive: true });
+    bar.addEventListener('mousedown', (e) => { drag = true; bar.classList.add('drag'); move(e); });
+    bar.addEventListener('touchstart', (e) => { drag = true; bar.classList.add('drag'); move(e); }, { passive: true });
     window.addEventListener('mousemove', (e) => { if (drag) move(e); });
     window.addEventListener('touchmove', (e) => { if (drag) move(e); }, { passive: true });
     const endDrag = () => {
       if (drag && st && st.dragTo != null) { const t = st.dragTo; st.dragTo = null; seekTo(t); }
       drag = false;
+      bar.classList.remove('drag');
     };
     window.addEventListener('mouseup', endDrag);
     window.addEventListener('touchend', endDrag);
@@ -812,6 +814,47 @@
       if (e.key === 'ArrowRight') { seekBy(5); e.preventDefault(); e.stopPropagation(); }
       if (e.key === 'ArrowLeft') { seekBy(-5); e.preventDefault(); e.stopPropagation(); }
     });
+  }
+
+  /* Seek-bar preview: a small picture of the frame under the mouse/finger (/api/frame, needs ffmpeg on the server).
+     Light on the network: one request at a time, only after the pointer rests for a moment, 10 s steps (the
+     server returns the keyframe at or before that time anyway), none while the video is buffering. */
+  const thumb = { want: '', busy: false, tm: 0, shown: '', file: '' };
+  function thumbAt(p, bar) {
+    const box = $('.pl-thumb', root);
+    const c = st && st.cands[st.i];
+    const dur = DUR();
+    if (!c || !c.file || !st.probe || !st.probe.available || !isFinite(dur) || !dur) return;
+    if (thumb.file !== c.url) { thumb.file = c.url; thumb.shown = ''; box.classList.remove('on'); }
+    const w = box.offsetWidth || 200, bw = bar.clientWidth;
+    box.style.left = Math.max(w / 2, Math.min(bw - w / 2, p * bw)) + 'px';
+    const step = dur > 600 ? 10 : 2;
+    const t = Math.floor((p * dur) / step) * step;
+    thumb.want = `/api/frame?${new URLSearchParams({ host: c.host, href: c.file, t })}`;
+    if (thumb.want === thumb.shown) { box.classList.remove('wait'); return; }
+    box.classList.add('wait');
+    clearTimeout(thumb.tm);
+    thumb.tm = setTimeout(loadThumb, 180);
+  }
+  function loadThumb() {
+    if (thumb.busy || !thumb.want || thumb.want === thumb.shown || !v) return;
+    if (!v.paused && v.readyState < 3) return; // buffering: the video needs the bandwidth more
+    const url = thumb.want, img = new Image();
+    thumb.busy = true;
+    const done = (ok) => {
+      thumb.busy = false;
+      if (ok && thumb.file) {
+        const box = $('.pl-thumb', root);
+        $('img', box).src = url;
+        thumb.shown = url;
+        box.classList.add('on');
+        if (thumb.want === url) box.classList.remove('wait');
+      }
+      if (thumb.want !== url) loadThumb(); // the pointer moved on while this one loaded
+    };
+    img.onload = () => done(true);
+    img.onerror = () => done(false);
+    img.src = url;
   }
 
   /* Your own subtitle file (.srt/.vtt) from this computer. Nothing is uploaded anywhere. */

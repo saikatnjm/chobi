@@ -368,7 +368,14 @@ select.pill { padding-right: 10px; }
 .pl-knob { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--accent); transform: scale(0); transition: transform .12s; }
 .pl-seek:hover .pl-knob { transform: scale(1); }
 .pl-tip { position: absolute; bottom: 24px; transform: translateX(-50%); background: rgb(20 20 22 / .92); padding: 3px 8px; border-radius: 6px; font-size: 12.5px; font-variant-numeric: tabular-nums; opacity: 0; pointer-events: none; }
-.pl-seek:hover .pl-tip { opacity: 1; }
+.pl-seek:hover .pl-tip, .pl-seek.drag .pl-tip { opacity: 1; }
+/* Seek-bar preview picture, above the time */
+.pl-thumb { position: absolute; bottom: 52px; width: 200px; transform: translateX(-50%); border-radius: 8px; overflow: hidden; background: #000; box-shadow: 0 6px 24px rgb(0 0 0 / .5); border: 2px solid rgb(255 255 255 / .85); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.pl-thumb img { display: block; width: 100%; height: auto; transition: opacity .15s; }
+.pl-thumb.wait img { opacity: .55; }
+.pl-seek:hover .pl-thumb.on, .pl-seek.drag .pl-thumb.on { opacity: 1; }
+.pl-seek:hover .pl-thumb.on ~ .pl-tip, .pl-seek.drag .pl-thumb.on ~ .pl-tip { bottom: 30px; }
+@media (max-width: 600px) { .pl-thumb { width: 150px; bottom: 58px; } }
 .pl-center { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 2; }
 .pl-bigbtn { width: 76px; height: 76px; border-radius: 50%; display: grid; place-items: center; background: rgb(0 0 0 / .5); opacity: 0; transition: opacity .2s; }
 .pl-bigbtn svg { width: 34px; height: 34px; margin-left: 4px; }

@@ -28,6 +28,7 @@ import json
 import io
 import os
 import re
+import socket
 import shutil
 import signal
 import subprocess
@@ -44,6 +45,7 @@ import genres
 import movies
 import ratings
 import remux
+import frames
 import stream
 import subs
 
@@ -958,6 +960,63 @@ class Handler(SimpleHTTPRequestHandler):
             raise UpstreamError(str(e)) from e
         return self.send_json(200, res)
 
+    def serve_rcache(self, q1):
+        """Seek-bar previews: the video file for ffmpeg, through frames.RangeCache (header and index fetched once)."""
+        url = video_url(q1)
+        try:
+            size = frames.CACHE.size(url)
+        except (OSError, urllib.error.URLError) as e:
+            raise UpstreamError(f"Server not answering ({e.__class__.__name__})") from e
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", "").strip())
+        start, end = 0, size - 1
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:
+                start = max(0, size - int(m.group(2)))
+        if start >= size or start > end:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self.send_response(206 if m else 200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if m:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        try:  # small send buffer: fetch from the media server only as fast as ffmpeg really reads
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, frames.SOCK_BUF)
+        except OSError:
+            pass
+        try:
+            for piece in frames.CACHE.read(url, start, end):
+                self.wfile.write(piece)
+        except (OSError, urllib.error.URLError):
+            self.close_connection = True  # ffmpeg got what it needed and closed, or the server stopped
+
+    def serve_frame(self, q1):
+        """Seek-bar preview: a 240 px JPEG of the keyframe at or before ?t."""
+        if not remux.available():
+            return self.send_json(501, {"error": "ffmpeg is not installed"})
+        url = video_url(q1)
+        t = remux.parse_args({"t": q1.get("t")})[1]
+        host, port = self.server.server_address[:2]
+        host = "127.0.0.1" if host in ("", "0.0.0.0") else "[::1]" if host == "::" else host
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        src = f"http://{host}:{port}/api/rcache?" + urllib.parse.urlencode({"host": q1.get("host", ""), "href": q1.get("href", "")})
+        try:
+            jpg = frames.frame(url, src, t, remux.FFMPEG)
+        except OSError as e:
+            raise UpstreamError(str(e)) from e
+        return self.send_bytes(200, jpg, "image/jpeg", {"Cache-Control": "max-age=86400"})
+
     def serve_remux(self, q1):
         """Audio mode: video copied, one audio track as AAC stereo, live fragmented MP4 from ffmpeg."""
         if not remux.available():
@@ -1088,6 +1147,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.serve_stream(route, q1)
             if route == "probe":
                 return self.serve_probe(q1)
+            if route == "rcache":
+                return self.serve_rcache(q1)
+            if route == "frame":
+                return self.serve_frame(q1)
             if route == "remux":
                 return self.serve_remux(q1)
             if route == "subs/search":
